@@ -64,7 +64,16 @@ func validateFixedPricingTree(node ast.Node) error {
 		}
 	case *ast.CallNode:
 		callee, ok := part.Callee.(*ast.IdentifierNode)
-		if !ok || callee.Value != "tier" || len(part.Arguments) != 2 || containsPricingMarker(part.Arguments[0]) {
+		if !ok {
+			break
+		}
+		// The visual editor wraps the base pricing tree in apply_request_rules.
+		// Its second argument is an opaque payload, so only the base tree is a
+		// pricing expression that needs validation.
+		if callee.Value == "apply_request_rules" && len(part.Arguments) == 2 {
+			return validateFixedPricingTree(part.Arguments[0])
+		}
+		if callee.Value != "tier" || len(part.Arguments) != 2 || containsPricingMarker(part.Arguments[0]) {
 			break
 		}
 		price := part.Arguments[1]

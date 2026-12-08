@@ -36,6 +36,38 @@ func TestApplyRequestRulesMultiplierRule(t *testing.T) {
 	}
 }
 
+func TestApplyRequestRulesMultiplierOnFixedRequestPrice(t *testing.T) {
+	exprStr := `apply_request_rules((tier("1", fixed(0.07))), "` + encodeRulePayload(`{"version":1,"groups":[{"conditions":[{"source":"token_group","path":"","mode":"eq","value":"token_plan"}],"action_type":"multiplier","multiplier":"4","fixed_price":""}]}`) + `")`
+
+	cost, trace, err := billingexpr.RunExprWithRequest(
+		exprStr,
+		billingexpr.TokenParams{},
+		billingexpr.RequestInput{UsingGroup: "token_plan"},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, 280000.0, cost)
+	assert.Equal(t, "1", trace.MatchedTier)
+	assert.Equal(t, billingexpr.BillingUnitRequest, trace.BillingUnit)
+	require.NotNil(t, trace.FixedPrice)
+	assert.Equal(t, 0.07, *trace.FixedPrice)
+
+	cost, trace, err = billingexpr.RunExprWithRequest(
+		exprStr,
+		billingexpr.TokenParams{},
+		billingexpr.RequestInput{UsingGroup: "default"},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, 70000.0, cost)
+	assert.Equal(t, "1", trace.MatchedTier)
+
+	_, _, err = billingexpr.RunExprWithRequest(
+		`apply_request_rules(tier("bad", fixed(0.07) + p * 2), "`+encodeRulePayload(`{"version":1,"groups":[]}`)+`")`,
+		billingexpr.TokenParams{},
+		billingexpr.RequestInput{},
+	)
+	require.ErrorContains(t, err, "fixed pricing requires")
+}
+
 func TestApplyRequestRulesFixedPriceByTokenGroup(t *testing.T) {
 	exprStr := `apply_request_rules(tier("base", p * 2), "` + encodeRulePayload(`{"version":1,"groups":[{"conditions":[{"source":"token_group","mode":"eq","value":"vip"}],"action_type":"fixed","fixed_price":"0.2"}]}`) + `")`
 
