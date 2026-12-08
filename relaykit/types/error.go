@@ -93,14 +93,15 @@ const (
 )
 
 type NewAPIError struct {
-	Err            error
-	RelayError     any
-	skipRetry      bool
-	recordErrorLog *bool
-	errorType      ErrorType
-	errorCode      ErrorCode
-	StatusCode     int
-	Metadata       json.RawMessage
+	Err             error
+	RelayError      any
+	skipRetry       bool
+	recordErrorLog  *bool
+	errorType       ErrorType
+	errorCode       ErrorCode
+	StatusCode      int
+	Metadata        json.RawMessage
+	preserveMessage bool
 }
 
 // Unwrap enables errors.Is / errors.As to work with NewAPIError by exposing the underlying error.
@@ -220,7 +221,7 @@ func (e *NewAPIError) ToOpenAIError(upstreamURLs ...string) OpenAIError {
 	if result.Message == "" {
 		result.Message = string(e.errorType)
 	}
-	result = filterOpenAIError(result, e.StatusCode)
+	result = filterOpenAIError(result, e.StatusCode, e.preserveMessage)
 	return result
 }
 
@@ -251,7 +252,7 @@ func (e *NewAPIError) ToClaudeError(upstreamURLs ...string) ClaudeError {
 	if result.Message == "" {
 		result.Message = string(e.errorType)
 	}
-	result = filterClaudeError(result, e.StatusCode)
+	result = filterClaudeError(result, e.StatusCode, e.preserveMessage)
 	return result
 }
 
@@ -400,6 +401,14 @@ func ErrOptionWithSkipRetry() NewAPIErrorOptions {
 	}
 }
 
+// ErrOptionWithPreserveMessage keeps an error message the plugin converter
+// already mapped to the client's protocol.
+func ErrOptionWithPreserveMessage() NewAPIErrorOptions {
+	return func(e *NewAPIError) {
+		e.preserveMessage = true
+	}
+}
+
 func ErrOptionWithNoRecordErrorLog() NewAPIErrorOptions {
 	return func(e *NewAPIError) {
 		e.recordErrorLog = kitutil.GetPointer(false)
@@ -440,8 +449,11 @@ var (
 )
 
 // filterOpenAIError applies user-friendly filtering to OpenAI error messages
-func filterOpenAIError(err OpenAIError, statusCode int) OpenAIError {
+func filterOpenAIError(err OpenAIError, statusCode int, preserveMessage bool) OpenAIError {
 	result := err
+	if preserveMessage {
+		return result
+	}
 
 	// Filter 429 errors to user-friendly message
 	if statusCode == http.StatusTooManyRequests {
@@ -479,8 +491,11 @@ func filterOpenAIError(err OpenAIError, statusCode int) OpenAIError {
 }
 
 // filterClaudeError applies user-friendly filtering to Claude error messages
-func filterClaudeError(err ClaudeError, statusCode int) ClaudeError {
+func filterClaudeError(err ClaudeError, statusCode int, preserveMessage bool) ClaudeError {
 	result := err
+	if preserveMessage {
+		return result
+	}
 
 	// Filter 429 errors to user-friendly message
 	if statusCode == http.StatusTooManyRequests {

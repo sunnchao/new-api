@@ -80,7 +80,7 @@ func (s *BillingSession) Settle(actualQuota int) error {
 	// 3) 更新 relayInfo 上的订阅 PostDelta（用于日志）
 	if s.funding.Source() == BillingSourceSubscription {
 		if sub, ok := s.funding.(*SubscriptionFunding); ok && sub.BillingMode != model.SubscriptionBillingModeRequest {
-			s.relayInfo.SubscriptionPostDelta += int64(delta)
+			s.relayInfo.SubscriptionPostDelta += sub.settledDelta
 		}
 	}
 	s.settled = true
@@ -501,11 +501,9 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 		pref = billingSource
 	}
 
-	// 订阅专属分组只能从明确列出该分组的订阅扣费，优先级高于用户偏好和 GroupModelBilling。
+	// 订阅专属分组只限制该分组对用户可见，并限定订阅付款时必须明确列出该分组；
+	// 用户偏好与 GroupModelBilling 仍决定最终资金来源。
 	_, subscriptionGatedGroup := ratio_setting.GetSubscriptionGatedGroups(relayInfo.UserGroup)[relayInfo.UsingGroup]
-	if subscriptionGatedGroup {
-		pref = "subscription_only"
-	}
 
 	checkAnySubscription := func() (bool, *types.NewAPIError) {
 		hasSub, err := model.HasActiveUserSubscription(relayInfo.UserId)

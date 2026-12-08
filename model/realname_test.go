@@ -13,9 +13,9 @@ import (
 
 func setupRealNameModelTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	common.UsingSQLite = true
-	common.UsingMySQL = false
-	common.UsingPostgreSQL = false
+	previousDB, previousLogDB := DB, LOG_DB
+	previousMain, previousLog := common.MainDatabaseType(), common.LogDatabaseType()
+	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
 	common.RedisEnabled = false
 
 	dsn := fmt.Sprintf("file:%s?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"))
@@ -26,6 +26,8 @@ func setupRealNameModelTestDB(t *testing.T) *gorm.DB {
 
 	require.NoError(t, db.AutoMigrate(&UserRealNameVerification{}, &UserInvoiceProfile{}))
 	t.Cleanup(func() {
+		DB, LOG_DB = previousDB, previousLogDB
+		common.SetDatabaseTypes(previousMain, previousLog)
 		sqlDB, err := db.DB()
 		if err == nil {
 			_ = sqlDB.Close()

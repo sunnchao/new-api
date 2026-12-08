@@ -94,6 +94,9 @@ const (
 	// fallback in authHelper (finishAdminAudit) skips its record to avoid
 	// duplicate entries.
 	ContextKeyAuditLogged ContextKey = "audit_logged"
+	// ContextKeyRelayErrorLogged marks that the current relay request already
+	// recorded an error log with its channel and plugin details.
+	ContextKeyRelayErrorLogged ContextKey = "relay_error_logged"
 
 	// ContextKeyTokenAuditParams contains only the API token operation's safe metadata.
 	ContextKeyTokenAuditParams ContextKey = "token_audit_params"

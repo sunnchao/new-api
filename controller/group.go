@@ -27,12 +27,18 @@ func GetGroups(c *gin.Context) {
 func GetUserGroups(c *gin.Context) {
 	usableGroups := make(map[string]map[string]any)
 	userGroup := ""
-	userId := c.GetInt("id")
-	userGroup, _ = model.GetUserGroup(userId, false)
-	userUsableGroups, err := service.GetUserUsableGroupsForUser(userId, userGroup)
-	if err != nil {
-		common.ApiError(c, err)
-		return
+	var userUsableGroups map[string]string
+	// /api/user/groups is public, so anonymous requests have no user id and use the public groups
+	if userId := c.GetInt("id"); userId > 0 {
+		userGroup, _ = model.GetUserGroup(userId, false)
+		var err error
+		userUsableGroups, err = service.GetUserUsableGroupsForUser(userId, userGroup)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	} else {
+		userUsableGroups = service.GetUserUsableGroups(userGroup)
 	}
 	for groupName, _ := range ratio_setting.GetGroupRatioCopy() {
 		// UserUsableGroups contains the groups that the user can use

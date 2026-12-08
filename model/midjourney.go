@@ -185,7 +185,7 @@ func (midjourney *Midjourney) UpdateBillingState() error {
 
 func (midjourney *Midjourney) GetBillingChannelId() int {
 	if midjourney.BillingChannelId > 0 {
-		return midjourney.GetBillingChannelId()
+		return midjourney.BillingChannelId
 	}
 	return midjourney.ChannelId
 }

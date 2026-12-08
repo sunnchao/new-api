@@ -60,7 +60,7 @@ func CompleteRenewalOrder(tradeNo string, providerPayload string, expectedPaymen
 			}
 			return err
 		}
-		if !IsUserSubscriptionActive(&sub, GetDBTimestamp()) {
+		if !IsUserSubscriptionActive(&sub, getDBTimestamp(tx)) {
 			return errors.New("subscription is not active")
 		}
 
@@ -75,7 +75,7 @@ func CompleteRenewalOrder(tradeNo string, providerPayload string, expectedPaymen
 			return err
 		}
 
-		nowUnix := GetDBTimestamp()
+		nowUnix := getDBTimestamp(tx)
 
 		// Create a scheduled subscription instead of mutating the current one.
 		// The new subscription becomes active either automatically when the
@@ -150,7 +150,7 @@ func AdminRenewUserSubscription(userSubscriptionId int, adminId int, callerIp st
 			return err
 		}
 
-		now := GetDBTimestamp()
+		now := getDBTimestamp(tx)
 		if !IsUserSubscriptionActive(&sub, now) {
 			return errors.New("subscription is not active")
 		}

@@ -308,7 +308,7 @@ func runSubscriptionGatedGroupFundingCases(t *testing.T) {
 			relayInfo.TokenId = userID
 			relayInfo.TokenKey = "group-gated-key"
 
-			_, apiErr := NewBillingSession(newBillingTestContext(), relayInfo, needQuota)
+			_, apiErr := NewBillingSession(newBillingTestContext(t), relayInfo, needQuota)
 
 			if tt.wantErr {
 				require.NotNil(t, apiErr)
@@ -415,7 +415,7 @@ func runGroupBillingSourceCases(t *testing.T) {
 			relayInfo := newBillingTestRelayInfo(userID, test.preference)
 			relayInfo.UserGroup = "default"
 			relayInfo.UsingGroup = "vip"
-			_, apiErr := NewBillingSession(newBillingTestContext(), relayInfo, needQuota)
+			_, apiErr := NewBillingSession(newBillingTestContext(t), relayInfo, needQuota)
 			wantWalletQuota := walletQuota
 			wantSubscriptionUsed := int64(0)
 			if test.wantSource == "" {

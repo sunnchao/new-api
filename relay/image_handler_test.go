@@ -10,11 +10,12 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
-	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
+	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
+	kittypes "github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/glebarez/sqlite"
@@ -27,9 +28,9 @@ import (
 func setupImageHelperBillingTestDB(t *testing.T) {
 	t.Helper()
 
-	common.UsingSQLite = true
-	common.UsingMySQL = false
-	common.UsingPostgreSQL = false
+	previousMainType := common.MainDatabaseType()
+	previousLogType := common.LogDatabaseType()
+	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
 	common.RedisEnabled = false
 	common.BatchUpdateEnabled = false
 	common.LogConsumeEnabled = true
@@ -43,6 +44,7 @@ func setupImageHelperBillingTestDB(t *testing.T) {
 
 	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.Log{}, &model.Channel{}))
 	t.Cleanup(func() {
+		common.SetDatabaseTypes(previousMainType, previousLogType)
 		sqlDB, err := db.DB()
 		if err == nil {
 			_ = sqlDB.Close()
@@ -86,7 +88,7 @@ func TestImageHelperStreamingBillsOnceAfterFinalUsage(t *testing.T) {
 	c.Set(string(constant.ContextKeyTokenKey), "image-stream-token")
 	c.Set("token_name", "image stream token")
 
-	req := &dto.ImageRequest{
+	req := &kitdto.ImageRequest{
 		Model:  "gpt-image-1",
 		Prompt: "draw a city",
 		N:      common.GetPointer(uint(3)),
@@ -96,7 +98,7 @@ func TestImageHelperStreamingBillsOnceAfterFinalUsage(t *testing.T) {
 		Request:         req,
 		IsStream:        true,
 		RelayMode:       relayconstant.RelayModeImagesGenerations,
-		RelayFormat:     types.RelayFormatOpenAIImage,
+		RelayFormat:     kittypes.RelayFormatOpenAIImage,
 		RequestURLPath:  "/v1/images/generations",
 		OriginModelName: "gpt-image-1",
 		UserId:          7001,
@@ -127,7 +129,7 @@ func TestImageHelperStreamingBillsOnceAfterFinalUsage(t *testing.T) {
 	require.NoError(t, model.DB.Find(&logs).Error)
 	require.Len(t, logs, 1)
 	require.Equal(t, 19, logs[0].Quota)
-	require.Contains(t, logs[0].Content, "生成数量 3")
+	require.Contains(t, logs[0].Content, "Image count 3")
 
 	responseBody, errRead := io.ReadAll(recorder.Result().Body)
 	require.NoError(t, errRead)
@@ -144,10 +146,10 @@ func TestImageRequestStreamTrueSetsRelayInfoStream(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", strings.NewReader(`{"model":"gpt-image-1","prompt":"draw","stream":true}`))
 	c.Request.Header.Set("Content-Type", "application/json")
 
-	request, err := helper.GetAndValidateRequest(c, types.RelayFormatOpenAIImage)
+	request, err := helper.GetAndValidateRequest(c, kittypes.RelayFormatOpenAIImage)
 	require.NoError(t, err)
 
-	info, err := relaycommon.GenRelayInfo(c, types.RelayFormatOpenAIImage, request, nil)
+	info, err := relaycommon.GenRelayInfo(c, kittypes.RelayFormatOpenAIImage, request, nil)
 	require.NoError(t, err)
 	require.True(t, info.IsStream)
 }

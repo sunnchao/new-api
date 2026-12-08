@@ -51,7 +51,7 @@ func TestAuthCacheIntegrityDatabaseMatrix(t *testing.T) {
 				initCol()
 				assert.NoError(t, sqlDB.Close())
 			})
-			require.NoError(t, db.AutoMigrate(&User{}, &Token{}, &UserSession{}))
+			require.NoError(t, db.AutoMigrate(&User{}, &UserGiftQuota{}, &Token{}, &UserSession{}))
 			var version string
 			query := "SELECT version()"
 			if dialect == "sqlite" {

@@ -158,7 +158,7 @@ func TestAdminRenewUserSubscriptionCreatesScheduledSubscription(t *testing.T) {
 	oldEnd := now + 3600
 	sub := insertSubscriptionRenewSubscription(t, userId, plan.Id, "active", oldEnd)
 
-	result, err := AdminRenewUserSubscription(sub.Id, adminId, "127.0.0.1")
+	result, err := AdminRenewUserSubscription(sub.Id, adminId, "127.0.0.1", nil)
 
 	require.NoError(t, err)
 	require.NotNil(t, result)
@@ -184,10 +184,11 @@ func TestAdminRenewUserSubscriptionCreatesScheduledSubscription(t *testing.T) {
 	assert.Equal(t, expectedEnd, scheduled.EndTime)
 	assert.Equal(t, "admin", scheduled.Source)
 
-	var log Log
-	require.NoError(t, DB.Where("user_id = ? AND type = ?", userId, LogTypeManage).Order("id desc").First(&log).Error)
-	assert.Contains(t, log.Content, "管理员手动续费订阅")
-	assert.Contains(t, log.Other, "admin_info")
+	var audit AuditLog
+	require.NoError(t, DB.Where("user_id = ? AND category = ?", userId, AuditCategoryOperation).Order("id desc").First(&audit).Error)
+	assert.Contains(t, audit.Content, "管理员手动续费订阅")
+	require.NotNil(t, audit.Other.AdminInfo)
+	assert.Equal(t, adminId, audit.Other.AdminInfo.AdminID)
 }
 
 func TestAdminRenewUserSubscriptionRejectsInactiveSubscription(t *testing.T) {
@@ -210,7 +211,7 @@ func TestAdminRenewUserSubscriptionRejectsInactiveSubscription(t *testing.T) {
 			plan := insertSubscriptionRenewPlan(t, 1602, 9.99)
 			sub := insertSubscriptionRenewSubscription(t, userId, plan.Id, tc.status, tc.end)
 
-			result, err := AdminRenewUserSubscription(sub.Id, 1, "127.0.0.1")
+			result, err := AdminRenewUserSubscription(sub.Id, 1, "127.0.0.1", nil)
 
 			require.Error(t, err)
 			assert.Nil(t, result)

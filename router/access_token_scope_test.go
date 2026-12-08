@@ -34,8 +34,11 @@ var accessTokenExemptRoutes = []string{
 	"GET /api/privacy-policy",
 	"GET /api/about",
 	"GET /api/home_page_content",
+	"GET /api/topup/campaign",
 	"GET /api/ratio_config",
 	"GET /api/user/groups",
+	"GET /api/subscription/home/plans",
+	"GET /api/subscription/public/plans",
 
 	// Anonymous account entry points.
 	"GET /api/verification",
@@ -69,6 +72,7 @@ var accessTokenExemptRoutes = []string{
 	"POST /api/subscription/epay/notify",
 	"GET /api/subscription/epay/return",
 	"POST /api/subscription/epay/return",
+	"POST /api/realname/callback/:provider",
 
 	// API key authentication (TokenAuthReadOnly).
 	"GET /api/usage/token/",

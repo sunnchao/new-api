@@ -34,7 +34,7 @@ func setupAdminTokenControllerTestDB(t *testing.T) *gorm.DB {
 
 	require.NoError(t, i18n.Init())
 	db := setupTokenControllerTestDB(t)
-	require.NoError(t, db.AutoMigrate(&model.User{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserGiftQuota{}))
 	return db
 }
 

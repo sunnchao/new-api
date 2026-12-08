@@ -26,7 +26,7 @@ func setupUserNotifyTestDB(t *testing.T) *gorm.DB {
 
 	model.DB = db
 	model.LOG_DB = db
-	require.NoError(t, db.AutoMigrate(&model.User{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserGiftQuota{}))
 
 	t.Cleanup(func() {
 		sqlDB, err := db.DB()

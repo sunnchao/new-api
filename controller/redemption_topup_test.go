@@ -28,7 +28,7 @@ func setupRedemptionTopUpControllerTestDB(t *testing.T) *gorm.DB {
 
 	model.DB = db
 	model.LOG_DB = db
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Redemption{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserGiftQuota{}, &model.Redemption{}))
 
 	t.Cleanup(func() {
 		sqlDB, err := db.DB()
@@ -69,7 +69,7 @@ func TestBuildTopUpRedemptionResponseReturnsSubscriptionPayload(t *testing.T) {
 	assert.Equal(t, "Pro", payload["plan"].(*model.SubscriptionPlan).Title)
 }
 
-func TestTopUpReturnsSpecificRedeemErrorMessage(t *testing.T) {
+func TestTopUpDoesNotRevealRedeemFailureReason(t *testing.T) {
 	setupRedemptionTopUpControllerTestDB(t)
 	confirmPaymentComplianceForTest(t)
 
@@ -98,5 +98,6 @@ func TestTopUpReturnsSpecificRedeemErrorMessage(t *testing.T) {
 
 	response := decodeAPIResponse(t, recorder)
 	require.False(t, response.Success)
-	assert.Equal(t, "该兑换码已被使用", response.Message)
+	assert.Equal(t, "Redemption failed, please try again later", response.Message)
+	assert.NotContains(t, response.Message, "already used")
 }

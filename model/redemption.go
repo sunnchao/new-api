@@ -199,7 +199,7 @@ func Redeem(key string, userId int) (*RedemptionResult, error) {
 			return nil
 		}
 		result.Quota = redemption.Quota
-		return tx.Model(&User{}).Where("id = ?", userId).Update("quota", gorm.Expr("quota + ?", redemption.Quota)).Error
+		return creditTopUpQuota(tx, userId, redemption.Quota, nil)
 	})
 	if err != nil {
 		common.SysError(common.LogText("redemption failed: %s", err.Error()))

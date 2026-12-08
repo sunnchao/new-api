@@ -1,6 +1,7 @@
 package service
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -17,9 +18,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func newBillingTestContext() *gin.Context {
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
+func newBillingTestContext(t *testing.T) *gin.Context {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	return c
 }
 
@@ -100,12 +103,12 @@ func TestNewBillingSessionWalletFirstCombinesWalletAndSubscriptionQuotaFailures(
 	seedSubscriptionPlan(t, planID, model.SubscriptionBillingModeQuota)
 	seedActiveSubscriptionWithMode(t, subID, userID, planID, model.SubscriptionBillingModeQuota, 3000, 2000)
 
-	_, apiErr := NewBillingSession(newBillingTestContext(), newBillingTestRelayInfo(userID, "wallet_first"), needQuota)
+	_, apiErr := NewBillingSession(newBillingTestContext(t), newBillingTestRelayInfo(userID, "wallet_first"), needQuota)
 
 	require.NotNil(t, apiErr)
 	assert.Equal(t, types.ErrorCodeInsufficientUserQuota, apiErr.GetErrorCode())
 	message := apiErr.Error()
-	assert.Equal(t, "额度不足：①余额不足，当前余额 ¥0.015228，本次需要 ¥0.079993；②订阅额度不足，剩余额度 ¥0.014600，本次需要 ¥0.079993", message)
+	assert.Equal(t, "额度不足：①Not enough quota to pre-consume for this request: ¥0.015228 remaining, ¥0.079993 required；②订阅额度不足，剩余额度 ¥0.014600，本次需要 ¥0.079993", message)
 }
 
 func TestNewBillingSessionSubscriptionFirstCombinesRequestSubscriptionAndWalletFailures(t *testing.T) {
@@ -117,15 +120,23 @@ func TestNewBillingSessionSubscriptionFirstCombinesRequestSubscriptionAndWalletF
 
 	seedUser(t, userID, 0)
 	seedSubscriptionPlan(t, planID, model.SubscriptionBillingModeRequest)
-	seedActiveSubscriptionWithMode(t, subID, userID, planID, model.SubscriptionBillingModeRequest, 1, 1)
+	seedActiveSubscription(t, &model.UserSubscription{
+		Id:                  subID,
+		UserId:              userID,
+		PlanId:              planID,
+		AmountTotal:         1,
+		AmountUsed:          1,
+		BillingMode:         model.SubscriptionBillingModeRequest,
+		AllowWalletOverflow: true,
+	})
 
-	_, apiErr := NewBillingSession(newBillingTestContext(), newBillingTestRelayInfo(userID, "subscription_first"), 0)
+	_, apiErr := NewBillingSession(newBillingTestContext(t), newBillingTestRelayInfo(userID, "subscription_first"), 0)
 
 	require.NotNil(t, apiErr)
 	assert.Equal(t, types.ErrorCodeInsufficientUserQuota, apiErr.GetErrorCode())
 	message := apiErr.Error()
-	assert.True(t, strings.HasPrefix(message, "额度不足：①订阅请求次数不足，剩余请求次数 0，本次需要 1；②余额不足，当前余额 "))
-	assert.Contains(t, message, "②余额不足")
+	assert.True(t, strings.HasPrefix(message, "额度不足：①订阅请求次数不足，剩余请求次数 0，本次需要 1；②Insufficient user quota, remaining quota: "))
+	assert.Contains(t, message, "②Insufficient user quota")
 }
 
 func TestNewBillingSessionSubscriptionOnlyReportsDailyLimitResetTime(t *testing.T) {
@@ -157,7 +168,7 @@ func TestNewBillingSessionSubscriptionOnlyReportsDailyLimitResetTime(t *testing.
 		DailyNextResetTime: nextReset,
 	})
 
-	_, apiErr := NewBillingSession(newBillingTestContext(), newBillingTestRelayInfo(userID, "subscription_only"), 200)
+	_, apiErr := NewBillingSession(newBillingTestContext(t), newBillingTestRelayInfo(userID, "subscription_only"), 200)
 
 	require.NotNil(t, apiErr)
 	message := apiErr.Error()
@@ -178,11 +189,11 @@ func TestNewBillingSessionWalletOnlyReportsSingleWalletFailure(t *testing.T) {
 
 	seedUser(t, userID, userQuota)
 
-	_, apiErr := NewBillingSession(newBillingTestContext(), newBillingTestRelayInfo(userID, "wallet_only"), needQuota)
+	_, apiErr := NewBillingSession(newBillingTestContext(t), newBillingTestRelayInfo(userID, "wallet_only"), needQuota)
 
 	require.NotNil(t, apiErr)
 	assert.Equal(t, types.ErrorCodeInsufficientUserQuota, apiErr.GetErrorCode())
-	assert.Equal(t, "余额不足：当前余额 ¥0.015228，本次需要 ¥0.079993", apiErr.Error())
+	assert.Equal(t, "Not enough quota to pre-consume for this request: ¥0.015228 remaining, ¥0.079993 required", apiErr.Error())
 }
 
 func useCNYQuotaDisplay(t *testing.T) {

@@ -564,7 +564,7 @@ func TestOpenaiImageHandlersReturnJSONError(t *testing.T) {
 		require.Equal(t, http.StatusOK, err.StatusCode)
 		oaiError := err.ToOpenAIError()
 		require.Equal(t, "content moderation failed", oaiError.Message)
-		require.Equal(t, "upstream_error", oaiError.Type)
+		require.Equal(t, "system_error", oaiError.Type)
 		require.Equal(t, "content_moderation_failed", oaiError.Code)
 		require.Empty(t, recorder.Body.String())
 	})
