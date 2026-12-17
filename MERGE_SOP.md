@@ -1,0 +1,211 @@
+# 合并代码标准规范（SOP）与合并记录
+
+本文档记录将上游 `upstream/main` 合并到生产分支 `main_sunnchao` 的标准流程，并按时间倒序或正序追加每次合并的轨迹。
+
+## 1. 分支与版本约定
+
+- 上游仓库：`upstream`（`https://github.com/QuantumNous/new-api.git`），分支 `upstream/main`
+- 生产仓库：`origin`（`https://github.com/sunnchao/new-api.git`），分支 `main_sunnchao`
+- 版本号文件：仓库根目录 `VERSION`，格式 `vMAJOR.MINOR.PATCH`（例如 `v1.1.216`）
+- 每次合并后常规发布递增 PATCH 版本：
+  - 修改 `VERSION` 为下一个版本号
+  - 提交信息：`chore(release): bump version to vX.Y.Z`（仅包含 `VERSION` 变更，与历史发布提交保持一致）
+  - Tag 名与 `VERSION` 完全一致，使用轻量 tag 打在版本提交上（历史 tag 为 commit 对象）
+- 推送 tag 后会自动触发以下 GitHub Actions：
+  - `Release (Linux, macOS, Windows)`（`.github/workflows/release.yml`）
+  - `Publish Docker image (Multi Registries, native amd64+arm64)`（`.github/workflows/docker-build.yml`）
+  - `Build Electron App`（`.github/workflows/electron-build.yml`）
+- `CI` workflow 仅由 `pull_request` 触发，直接推送分支不会触发 `CI`。
+
+## 2. 合并标准步骤
+
+1. **准备与基线确认**
+   - 确认当前分支为 `main_sunnchao`，工作区状态清晰（或先将本次合并相关未提交变更纳入跟踪）。
+   - 拉取上游：`git fetch upstream`。
+   - 记录合并前基线：
+     ```bash
+     git rev-parse HEAD
+     git rev-parse upstream/main
+     git merge-base HEAD upstream/main
+     git log --oneline $(git merge-base HEAD upstream/main)..upstream/main
+     git diff --stat $(git merge-base HEAD upstream/main) upstream/main
+     ```
+2. **冲突预检**
+   - 使用 `--no-commit --no-ff` 合并，保留合并状态以便逐项处理：
+     ```bash
+     git merge upstream/main --no-commit --no-ff
+     git diff --name-only --diff-filter=U
+     ```
+   - 如需只查看冲突文件而不改动工作区，可先使用 `git merge-tree` 或先合并后在冲突状态中审查。
+3. **解决冲突**
+   - 逐文件对比 `HEAD`（本地）、`upstream/main`（上游）与共同祖先（merge-base），禁止机械执行 `--ours` / `--theirs`。
+   - 上游的功能、安全修复、依赖升级、Bug 修复优先保留；本地生产分支特性（充值活动、IP 签到、负余额折半、登录字段、订阅计费、Token 修复、头像等）在语义兼容的前提下保留。
+   - 当上游不存在某个本地特性时，先确认上游代码中确实没有对应逻辑，再完整删除本地特性及其依赖、路由、配置、前端界面、i18n、测试与迁移入口，避免半删除状态。
+   - 涉及计费、数据库迁移、认证、前端 UI 时遵守 `AGENTS.md` 中的强制规则（billing 规则门禁、三数据库兼容、i18n、前端组件复用等）。
+   - 解决冲突后删除残留冲突标记，并对修改后的 Go 文件执行 `gofmt`。
+4. **验证**
+   - 后端：
+     ```bash
+     gofmt -w $(git diff --name-only --diff-filter=ACMR -- '*.go')
+     go build ./...
+     go test ./... -run '^$' -count=1
+     ```
+     并对受影响的包运行定向测试（model、controller、service、router、middleware 等）。
+   - 前端（如涉及）：
+     ```bash
+     cd web
+     bunx oxfmt -c .oxfmtrc.json --write <changed-files>
+     bunx oxlint <changed-files>
+     bunx vitest run <affected-test-dirs>
+     ```
+     记录全量 `bun check -b` 中已有的历史错误基线，避免把已有问题误判为本次引入。
+   - 清理检查：搜索被删除特性的残留引用，运行 `git diff --check`，确认无未跟踪临时文件。
+   - 注意：不要盲目依赖单测；若全量测试存在历史失败，应在合并记录中注明基线对比结果。
+5. **提交合并**
+   ```bash
+   git add -A
+   git diff --cached --check
+   git commit -m "Merge upstream/main into main_sunnchao"
+   ```
+   提交信息中可补充本次冲突解决与删除/保留的本地特性摘要。
+6. **记录合并**
+   - 在本文件“合并记录”中追加一条记录，至少包含：
+     - 合并日期、合并提交、合并前本地 `HEAD`、上游 `HEAD`、merge-base
+     - 上游提交清单（`git log --reverse --format='- `%h` %s' <merge-base>..upstream/main`）
+     - 冲突文件与每个冲突的解决方案
+     - 本次本地修改/删除/保留的特性说明及关键文件
+     - 验证命令与结果
+     - 版本号、tag、推送情况与 workflow 结果
+7. **版本发布与推送**
+   ```bash
+   # 1) 更新 VERSION 为下一个版本号（仅修改 VERSION）
+   git add VERSION
+   git commit -m "chore(release): bump version to vX.Y.Z"
+   # 2) 在版本提交上创建轻量 tag
+   git tag vX.Y.Z
+   # 3) 推送分支与 tag
+   git push origin main_sunnchao
+   git push origin vX.Y.Z
+   ```
+8. **监测编译结果**
+   ```bash
+   gh run list --limit 20
+   gh run watch <run-id>
+   ```
+   重点确认 tag 触发的 Release / Docker / Electron workflow 结果，并记录失败原因与处理。
+
+## 3. 合并记录
+
+### 2026-12-17 — 合并 upstream/main 到 main_sunnchao（版本 v1.1.217）
+
+#### 基本轨迹
+
+- 合并提交：`e704f4c22` — `Merge upstream/main into main_sunnchao`
+- 合并前本地 HEAD：`97466c8c7`（`chore(release): bump version to v1.1.216`）
+- 上游 HEAD：`1ed507031`（`fix(plugins): 修复豆包视频单张参考图丢失和百炼图片模型映射失败 (#8622)`）
+- merge-base：`6e40d9a63`
+- 上一次上游同步：`ac2169d2d`（将 `6e40d9a63` 合入本地 `d335baf98`）
+- 合并前本地独有提交：
+  - `2dded1597` `fix(billingexpr): allow request rules on fixed pricing`
+  - `97466c8c7` `chore(release): bump version to v1.1.216`
+- 上游新增提交：31 个，涉及 219 个文件，`+6593 / -1730`
+- 合并提交相对本地第一父提交：285 个文件，`+6753 / -3928`
+
+#### 上游提交清单（`6e40d9a63..1ed507031`）
+
+- `7572c7598` docs(security): document admin subscription permissions and AI triage guardrails (#8595)
+- `bdad04609` fix(relay): rewrite native Gemini stream URL in advanced custom channels (#8602)
+- `bc4b67acf` feat(plugins): 支持只读 GET 路由，查询可用模型和上游资源 (#8616)
+- `20649adf1` feat(openai): treat gpt-6.3-astra like other GPT-6 models for token limit and sampling params (#8613)
+- `fc1800b39` Merge commit from fork
+- `e9f1bef02` Merge commit from fork
+- `3e2163258` chore(deps): bump github.com/klauspost/compress from 1.18.7 to 1.20.2 (#8618)
+- `74e8edc8d` chore(deps-dev): bump cross-spawn from 7.0.6 to 7.1.2 in /electron (#8562)
+- `fc58d962e` chore(deps-dev): bump @rsbuild/plugin-react from 2.1.0 to 2.1.1 in /web (#8222)
+- `9ae913537` chore(deps-dev): bump oxlint from 1.74.0 to 1.93.0 in /web (#8224)
+- `782f63f6a` chore(deps-dev): bump @types/node from 26.2.0 to 26.6.6 in /web (#8221)
+- `4a07196d7` chore(deps): bump @hookform/resolvers from 5.9.1 to 7.0.5 in /web (#8220)
+- `657fcd763` chore(deps): bump @hugeicons/core-free-icons from 4.3.0 to 4.4.0 in /web (#8223)
+- `1a28c9d07` feat(alibaba): add happywan video model to task plugin (#8578)
+- `8cbf6f6f6` feat(vidu): prefer watermarked video url in task result and artifacts (#8447)
+- `f165fba68` fix: support OpenAI custom tools in Chat Completions and Responses conversion (#8520)
+- `464c58998` fix(notify): track settled wallet balance for low-quota reminders (#8537)
+- `abb94811a` fix(plugins): declare Doubao draft task dependencies on the OpenAI video protocol (#7547)
+- `8a84f11a2` fix(deps): bump brotli to v1.2.7 for CVE-2026-111497 (#8262)
+- `4efdd213f` fix(deps): patch Go, Web and Electron dependencies and stabilize SQLite settlement tests (#8621)
+- `233c4de4a` fix(i18n): distinguish Timing from Time in ru and vi usage log headers (#8571)
+- `a99e6f9df` fix(i18n): 修正简繁中文和日文的 image 词条 (#8498)
+- `eb34206a1` fix(web): preserve price sync pagination and clarify console settings (#8623)
+- `d05ada256` feat(channel): per-channel switch to not charge failures without output
+- `db1ea6e96` fix(logs): scope personal usage statistics to the authenticated user ID
+- `2802c7a9e` fix(errors): redact network details from API responses and stored diagnostics
+- `f895c2e77` fix(relay): base Claude and Bedrock stream retries and billing on delivered output
+- `1e7d0932f` fix(auth): gate account emails and prevent email enumeration
+- `75bc8dcf8` feat(web): add AstrLink one-click provider import for API keys
+- `65e80c796` test(web): count the no-output charge switch in channel quick options (#8639)
+- `1ed507031` fix(plugins): 修复豆包视频单张参考图丢失和百炼图片模型映射失败 (#8622)
+
+#### 冲突文件与解决方案
+
+| 文件 | 解决方案 |
+| --- | --- |
+| `common/utils.go` | 保留本地请求 ID 清理/渠道错误消息改写逻辑，并将结果包裹到上游新增的 `PublicErrorText` 中，以保留错误脱敏行为。 |
+| `controller/plugin_native_e2e_test.go` | 采用上游 `openNativeRouteTestDB` 测试辅助函数；从 AutoMigrate 中移除 `UserGiftQuota`。 |
+| `controller/user.go` | 采用上游邮箱验证码与防枚举逻辑（`verifiedEmail`、密码登录策略等）；保留本地注册时写入 `CreatedTime`、`LastLoginTime`、`LastLoginIp` 及登录信息更新等字段。 |
+| `go.mod` | 采用上游 Go `1.26.12` 与依赖升级（brotli `1.2.7`、`klauspost/compress` `1.20.2`、`golang.org/x/*` 等），并在删除赠送额度代码后执行 `go mod tidy`。 |
+| `go.sum` | 按上游依赖和 `go mod tidy` 结果更新。 |
+| `model/checkin.go` | 删除赠送额度字段与发放逻辑，改为事务内直接增加 `User.Quota`；保留本地按 IP 限制签到、余额为负时奖励折半、缓存递增与低余额提醒恢复逻辑。 |
+| `pluginkit/meta.go` | 合并上游只读路由支持（`read` 路由校验/构建/定义）与本地 billing-only 插件规则（SSE 校验、`BillingMeta`、`BillingOnly()`、`build` 路由成员校验等）。 |
+| `pluginkit/v1.d.ts` | 采用上游 `NativeReadContext`/`NativeReadModel`/`NativeReadResponse`/`NativeReadRoute`/`NativeReadHook` 等类型，同时保留本地 `BillingMeta` 与 `requestRules.fixedPriceUnit` 声明。 |
+| `service/relay_error.go` | 同时保留本地管理员 `user_agent` 日志字段与上游无输出流错误日志逻辑（`empty_failure` 及对应记录条件）。 |
+| `web/src/features/auth/sign-up/components/sign-up-form.tsx` | 采用上游 Turnstile/邮箱验证重构后的注册表单结构，并保留本地按钮 `h-9` 高度样式。 |
+
+#### 本次本地修改（赠送额度与有效期逻辑清理）
+
+背景：确认上游 `upstream/main` 不存在赠送额度及赠送额度有效期逻辑，按本地要求移除该功能，同时保留充值与签到等本地特性。
+
+- 删除文件：
+  - `controller/gift_quota.go`
+  - `model/gift_quota.go`
+  - `model/gift_quota_test.go`
+  - `setting/operation_setting/gift_quota_expiration_setting.go`
+  - `setting/operation_setting/gift_quota_expiration_setting_test.go`
+  - `web/src/features/profile/components/dialogs/gift-quota-history-dialog.tsx`
+  - `web/src/features/profile/components/__tests__/gift-quota-history-dialog.test.tsx`
+  - `web/src/features/system-settings/billing/gift-quota-expiration-section.tsx`
+  - `web/src/features/system-settings/billing/gift-quota-expiration.ts`
+  - `web/src/features/system-settings/billing/__tests__/gift-quota-expiration.test.ts`
+  - `web/src/features/system-settings/billing/__tests__/gift-quota-expiration-i18n.test.ts`
+  - `web/src/features/wallet/components/__tests__/wallet-stats-card.test.tsx`
+- 后端调整：
+  - 移除 `UserGiftQuota` 模型与 AutoMigrate 注册、`controller/user.go` 中的赠送额度返回字段、赠送额度历史接口与路由（`/gift-quota/history`）及访问令牌路由规则。
+  - `model/user.go`、`model/user_cache.go` 恢复为直接读写 `User.Quota`。
+  - `relay/common/billing.go`、`service/billing_session.go`、`service/funding_source.go`、`service/task_billing.go`、`model/task.go` 移除 `GiftQuotaAllocation` / `WalletQuotaAllocation` 及余额来源拆分，恢复纯钱包额度结算路径。
+  - `model/topup_campaign.go`：活动奖励直接以 `User.Quota + bonus` 计入余额（保留 `MaxWalletQuota` 上限保护），事务成功后同步缓存并写日志；`topup_campaign_events` 继续记录各档位/当日奖励发放列。
+  - `model/checkin.go`：签到奖励直接在事务内增加 `User.Quota`，保留本地 IP 签到、负余额折半、缓存递增和提醒恢复。
+  - 测试：批量清理各 Go 测试中的 `UserGiftQuota` AutoMigrate；更新 `model/checkin_test.go`、`model/topup_campaign_test.go`、`controller/topup_callback_flow_test.go` 的额度断言与事件奖励统计，移除赠送额度有效期相关用例，新增钱包上限时奖励为 0 的回归场景。
+- 前端调整：
+  - 移除个人资料/钱包中的赠送额度余额、历史弹窗及类型字段，保留 `avatar_url` 等本地字段；个人中心与钱包描述恢复为 `Remaining quota`。
+  - 移除系统设置中“赠送额度有效期”配置区块、默认值、类型、注册表和 7 种语言 i18n 键。
+  - 充值活动规则与进度文案改为“奖励直接计入余额”，移除赠送额度消费顺序与过期说明。
+  - 涉及文件：`web/src/features/profile/{api.ts,types.ts,i18n.ts,components/profile-header.tsx}`、`web/src/features/wallet/{types.ts,i18n.ts,components/wallet-stats-card.tsx}`、`web/src/features/system-settings/{billing/index.tsx,billing/section-registry.tsx,types.ts,i18n.ts}`、`web/src/features/topup-campaign/{components/campaign-rules.tsx,i18n.ts}`。
+- 全量变更清单可用 `git diff --name-status 97466c8c7 e704f4c22` 追溯；合并提交包含上游新增文件（如 `common/error_fields.go`、`controller/plugin_read.go`、`model/database_error.go`、`model/quota_reminder.go`、`relaykit/relayconvert/kitutil/network_error.go`、`web/src/features/keys/lib/astrlink.ts` 等）。
+
+#### 验证结果
+
+- `go build ./...`：通过。
+- `go test ./... -run '^$' -count=1`：全部 Go 包编译通过。
+- `go test ./model -run 'TestUserCheckin|TestTopupCampaign|TestAuthCacheIntegrity' -count=1`：通过（`0.791s`）。
+- `go test ./controller -run 'TestTopupCallbackFlow' -count=1`：通过（`2.164s`）。
+- 前端受影响的 profile、wallet、system-settings/billing、topup-campaign、i18n 测试（排除使用 `node:test` 的 `checkin.test.ts` 等既有问题）：10 个测试文件、63 个用例通过。
+- 修改的前端文件执行 `oxfmt` 格式化、`oxlint` 无报错；修改文件无新增 TypeScript 错误。
+- 已知基线：全量 `bun check -b` 仍有本地分支既有的 108 个 TS 错误（43 个文件），以及 Vitest 中 `pricing-sync.test.tsx`（`getPageNumbers is not a function`）和 `checkin.test.ts`（`node:test` 用法）等既有失败，均与本次合并及赠送额度删除无关。
+- 残留搜索：`UserGiftQuota|user_gift_quotas|GetUserQuotaBalance|GiftQuotaSource|GetTopupBonusGiftQuotaExpirationPolicy|GiftExpiration|GiftQuota` 在 Go 代码中无结果；全仓无赠送额度功能引用。
+- `git diff --check`：通过，无空白错误。
+
+#### 发布与工作流
+
+- 版本：`v1.1.217`（在合并提交之后通过 `chore(release): bump version to v1.1.217` 更新 `VERSION`）
+- 标签：`v1.1.217`（轻量 tag，打在版本提交上）
+- 推送：`main_sunnchao` 分支与 `v1.1.217` tag 推送至 `origin`
+- 工作流监测：见推送后 `gh run list` / `gh run watch` 结果记录。
