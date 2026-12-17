@@ -207,5 +207,8 @@
 
 - 版本：`v1.1.217`（在合并提交之后通过 `chore(release): bump version to v1.1.217` 更新 `VERSION`）
 - 标签：`v1.1.217`（轻量 tag，打在版本提交上）
-- 推送：`main_sunnchao` 分支与 `v1.1.217` tag 推送至 `origin`
-- 工作流监测：见推送后 `gh run list` / `gh run watch` 结果记录。
+- 推送：`main_sunnchao` 分支与 `v1.1.217` tag（`0271d743f`）推送至 `origin`
+- 工作流监测（tag 触发）：
+  - `Release (Linux, macOS, Windows)` — run `50095154012`：首次运行三个平台的前端/后端构建均成功，但并发创建 GitHub Release 时 GitHub API 返回 500，导致 `Release` 步骤失败；使用 `gh run rerun 50095154012 --failed` 重跑后成功（Linux/macOS/Windows 全部任务成功，`v1.1.217` Release 已发布，包含 Linux amd64/arm64、macOS、Windows 可执行文件及对应 checksums 与 `THIRD-PARTY-LICENSES.md`）。
+  - `Publish Docker image (Multi Registries, native amd64+arm64)` — run `50095154023`：成功（amd64/arm64 镜像构建推送与多架构 manifest 均成功）。
+  - `Build Electron App` — run `50095154006`：成功（Windows 构建与 release 均成功）。
