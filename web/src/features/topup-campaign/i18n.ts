@@ -70,17 +70,15 @@ export const topupCampaignI18nResources = {
       'Of which tier bonus {{tier}} · day bonus {{day}}':
         'Of which tier bonus {{tier}} · day bonus {{day}}',
       'Of which tier bonus {{tier}}': 'Of which tier bonus {{tier}}',
-      'Your top-ups during the event are counted automatically; bonus credit is paid as gift quota.':
-        'Your top-ups during the event are counted automatically; bonus credit is paid as gift quota.',
+      'Your top-ups during the event are counted automatically; bonus credit is added to your balance.':
+        'Your top-ups during the event are counted automatically; bonus credit is added to your balance.',
       'Event rules': 'Event rules',
       'Cumulative top-ups are counted by credited amount; refunded orders are excluded.':
         'Cumulative top-ups are counted by credited amount; refunded orders are excluded.',
       'Redemption-code top-ups count toward your cumulative top-up and bonuses too.':
         'Redemption-code top-ups count toward your cumulative top-up and bonuses too.',
-      'Tier bonuses are granted automatically when you reach a tier and are paid as gift quota.':
-        'Each tier bonus is granted once when you reach that tier and is paid as gift quota.',
-      'Gift quota is spent before your regular balance and may expire; see the gift quota history on your profile page.':
-        'Gift quota is spent before your regular balance and may expire; see the gift quota history on your profile page.',
+      'Tier bonuses are granted automatically when you reach a tier and are added to your balance.':
+        'Each tier bonus is granted once when you reach that tier and is added to your balance.',
       'Accounts found abusing the event lose eligibility; the platform may adjust or end the event early.':
         'Accounts found abusing the event lose eligibility; the platform may adjust or end the event early.',
       'Top-ups completed before the event starts or after it ends do not count.':
@@ -219,17 +217,15 @@ export const topupCampaignI18nResources = {
       'Of which tier bonus {{tier}} · day bonus {{day}}':
         '其中档位奖励 {{tier}} · 当日加赠 {{day}}',
       'Of which tier bonus {{tier}}': '其中档位奖励 {{tier}}',
-      'Your top-ups during the event are counted automatically; bonus credit is paid as gift quota.':
-        '活动期间完成的充值会自动计入，奖励以礼包额度形式发放。',
+      'Your top-ups during the event are counted automatically; bonus credit is added to your balance.':
+        '活动期间完成的充值会自动计入，奖励直接发放到余额。',
       'Event rules': '活动规则',
       'Cumulative top-ups are counted by credited amount; refunded orders are excluded.':
         '累计充值按实际到账额度计算，退款订单不计入。',
       'Redemption-code top-ups count toward your cumulative top-up and bonuses too.':
         '使用兑换码到账的额度同样计入累计充值，并参与档位奖励。',
-      'Tier bonuses are granted automatically when you reach a tier and are paid as gift quota.':
-        '达到各档位后分别发放对应奖励，以礼包额度形式到账。',
-      'Gift quota is spent before your regular balance and may expire; see the gift quota history on your profile page.':
-        '礼包额度会优先于本金余额扣费，可能设有有效期，可在个人资料页查看礼包明细。',
+      'Tier bonuses are granted automatically when you reach a tier and are added to your balance.':
+        '达到各档位后分别发放对应奖励，直接计入余额。',
       'Accounts found abusing the event lose eligibility; the platform may adjust or end the event early.':
         '发现刷号、作弊等行为，平台有权取消资格并调整或提前结束活动。',
       'Top-ups completed before the event starts or after it ends do not count.':
@@ -364,17 +360,15 @@ export const topupCampaignI18nResources = {
       'Of which tier bonus {{tier}} · day bonus {{day}}':
         '其中檔位獎勵 {{tier}} · 當日加贈 {{day}}',
       'Of which tier bonus {{tier}}': '其中檔位獎勵 {{tier}}',
-      'Your top-ups during the event are counted automatically; bonus credit is paid as gift quota.':
-        '活動期間完成的儲值會自動計入，獎勵以禮包額度形式發放。',
+      'Your top-ups during the event are counted automatically; bonus credit is added to your balance.':
+        '活動期間完成的儲值會自動計入，獎勵直接發放到餘額。',
       'Event rules': '活動規則',
       'Cumulative top-ups are counted by credited amount; refunded orders are excluded.':
         '累計儲值按實際到帳額度計算，退款訂單不計入。',
       'Redemption-code top-ups count toward your cumulative top-up and bonuses too.':
         '使用兌換碼到帳的額度同樣計入累計儲值，並參與檔位獎勵。',
-      'Tier bonuses are granted automatically when you reach a tier and are paid as gift quota.':
-        '達到各檔位後分別發放對應獎勵，以禮包額度形式到帳。',
-      'Gift quota is spent before your regular balance and may expire; see the gift quota history on your profile page.':
-        '禮包額度會優先於本金餘額扣費，可能設有有效期限，可在個人資料頁查看禮包明細。',
+      'Tier bonuses are granted automatically when you reach a tier and are added to your balance.':
+        '達到各檔位後分別發放對應獎勵，直接計入餘額。',
       'Accounts found abusing the event lose eligibility; the platform may adjust or end the event early.':
         '發現刷號、作弊等行為，平台有權取消資格並調整或提前結束活動。',
       'Top-ups completed before the event starts or after it ends do not count.':

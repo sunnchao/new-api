@@ -56,13 +56,9 @@ func createCampaignTopUp(t *testing.T, userId int, amount int64) *TopUp {
 	return topUp
 }
 
-func campaignGiftTotal(t *testing.T, userId int) int64 {
+func campaignBonusTotal(t *testing.T, userId int) int64 {
 	t.Helper()
-	var total int64
-	require.NoError(t, DB.Model(&UserGiftQuota{}).
-		Where("user_id = ? AND source = ?", userId, GiftQuotaSourceTopupBonus).
-		Select("COALESCE(SUM(quota), 0)").Scan(&total).Error)
-	return total
+	return int64(getUserQuotaForPaymentGuardTest(t, userId))
 }
 
 func TestTopupCampaignGrantsEachReachedTierBonus(t *testing.T) {
@@ -86,12 +82,12 @@ func TestTopupCampaignGrantsEachReachedTierBonus(t *testing.T) {
 	second := createCampaignTopUp(t, user.Id, 100)
 	secondGrant := grantTopupCampaignBonusAt(second, 100*int(common.QuotaPerUnit), now)
 	assert.Equal(t, int64(20*common.QuotaPerUnit), secondGrant.TierBonusQuota)
-	assert.Equal(t, int64(30*common.QuotaPerUnit), campaignGiftTotal(t, user.Id))
+	assert.Equal(t, int64(30*common.QuotaPerUnit), campaignBonusTotal(t, user.Id))
 
 	third := createCampaignTopUp(t, user.Id, 200)
 	thirdGrant := grantTopupCampaignBonusAt(third, 200*int(common.QuotaPerUnit), now)
 	assert.Equal(t, int64(10*common.QuotaPerUnit), thirdGrant.TierBonusQuota)
-	assert.Equal(t, int64(40*common.QuotaPerUnit), campaignGiftTotal(t, user.Id))
+	assert.Equal(t, int64(40*common.QuotaPerUnit), campaignBonusTotal(t, user.Id))
 
 	progress, err := GetTopupCampaignProgress(user.Id, operation_setting.GetTopupCampaignSetting().LatestPeriodAt(now))
 	require.NoError(t, err)
@@ -115,11 +111,11 @@ func TestTopupCampaignGrantsAllTiersReachedByOneTopUp(t *testing.T) {
 	topUp := createCampaignTopUp(t, user.Id, 400)
 	grant := grantTopupCampaignBonusAt(topUp, 400*int(common.QuotaPerUnit), now)
 	assert.Equal(t, int64(40*common.QuotaPerUnit), grant.TierBonusQuota)
-	assert.Equal(t, int64(40*common.QuotaPerUnit), campaignGiftTotal(t, user.Id))
+	assert.Equal(t, int64(40*common.QuotaPerUnit), campaignBonusTotal(t, user.Id))
 
 	repeated := grantTopupCampaignBonusAt(topUp, 400*int(common.QuotaPerUnit), now)
 	assert.Zero(t, repeated.Total())
-	assert.Equal(t, int64(40*common.QuotaPerUnit), campaignGiftTotal(t, user.Id))
+	assert.Equal(t, int64(40*common.QuotaPerUnit), campaignBonusTotal(t, user.Id))
 }
 
 func TestTopupCampaignGrantsDayBonusForEachTopUp(t *testing.T) {
@@ -137,7 +133,7 @@ func TestTopupCampaignGrantsDayBonusForEachTopUp(t *testing.T) {
 	grant := grantTopupCampaignBonusAt(topUp, 100*int(common.QuotaPerUnit), now)
 	assert.Equal(t, int64(10*common.QuotaPerUnit), grant.TierBonusQuota)
 	assert.Equal(t, int64(5*common.QuotaPerUnit), grant.DayBonusQuota)
-	assert.Equal(t, int64(15*common.QuotaPerUnit), campaignGiftTotal(t, user.Id))
+	assert.Equal(t, int64(15*common.QuotaPerUnit), campaignBonusTotal(t, user.Id))
 
 	second := createCampaignTopUp(t, user.Id, 50)
 	secondGrant := grantTopupCampaignBonusAt(second, 50*int(common.QuotaPerUnit), now)
@@ -159,7 +155,7 @@ func TestTopupCampaignIgnoresInactiveCampaign(t *testing.T) {
 	topUp := createCampaignTopUp(t, user.Id, 100)
 	grant := grantTopupCampaignBonusAt(topUp, 100*int(common.QuotaPerUnit), now)
 	assert.Zero(t, grant.Total())
-	assert.Zero(t, campaignGiftTotal(t, user.Id))
+	assert.Zero(t, campaignBonusTotal(t, user.Id))
 
 	var events int64
 	require.NoError(t, DB.Model(&TopupCampaignEvent{}).Count(&events).Error)
@@ -181,12 +177,12 @@ func TestTopupCampaignCountsRedemptionCodes(t *testing.T) {
 	grant := grantRedemptionCampaignBonusAt(user.Id, 9001, quota, now)
 	assert.Equal(t, int64(10*common.QuotaPerUnit), grant.TierBonusQuota)
 	assert.Equal(t, int64(5*common.QuotaPerUnit), grant.DayBonusQuota)
-	assert.Equal(t, int64(15*common.QuotaPerUnit), campaignGiftTotal(t, user.Id))
+	assert.Equal(t, int64(15*common.QuotaPerUnit), campaignBonusTotal(t, user.Id))
 
 	// A retried settlement of the same code must not count it twice.
 	repeated := grantRedemptionCampaignBonusAt(user.Id, 9001, quota, now)
 	assert.Zero(t, repeated.Total())
-	assert.Equal(t, int64(15*common.QuotaPerUnit), campaignGiftTotal(t, user.Id))
+	assert.Equal(t, int64(15*common.QuotaPerUnit), campaignBonusTotal(t, user.Id))
 
 	progress, err := GetTopupCampaignProgress(user.Id, operation_setting.GetTopupCampaignSetting().LatestPeriodAt(time.Now()))
 	require.NoError(t, err)
@@ -372,7 +368,7 @@ func TestTopupCampaignWhitelistRestrictsParticipation(t *testing.T) {
 		now,
 	)
 	assert.Zero(t, blockedGrant.Total())
-	assert.Zero(t, campaignGiftTotal(t, blocked.Id))
+	assert.Zero(t, campaignBonusTotal(t, blocked.Id))
 }
 
 func TestValidateTopupCampaignPeriodsKeepsEachRunSeparate(t *testing.T) {

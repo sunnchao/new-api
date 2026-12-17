@@ -324,9 +324,6 @@ func validateOptionValue(key string, value string) error {
 	if key == "MaxTokenAutoGroups" {
 		return setting.ValidateMaxTokenAutoGroups(value)
 	}
-	if err := operation_setting.ValidateGiftQuotaExpirationOption(key, value); err != nil {
-		return err
-	}
 	if err := operation_setting.ValidateTopupCampaignOption(key, value); err != nil {
 		return err
 	}

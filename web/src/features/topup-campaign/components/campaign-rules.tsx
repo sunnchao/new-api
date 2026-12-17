@@ -38,7 +38,7 @@ export function CampaignRules(props: { info: TopupCampaignInfo }) {
       'Redemption-code top-ups count toward your cumulative top-up and bonuses too.'
     ),
     t(
-      'Tier bonuses are granted automatically when you reach a tier and are paid as gift quota.'
+      'Tier bonuses are granted automatically when you reach a tier and are added to your balance.'
     ),
     props.info.day_bonus_rate > 0
       ? t(
@@ -46,9 +46,6 @@ export function CampaignRules(props: { info: TopupCampaignInfo }) {
           { start: dayStart, end: dayEnd, rate }
         )
       : null,
-    t(
-      'Gift quota is spent before your regular balance and may expire; see the gift quota history on your profile page.'
-    ),
     t(
       'Top-ups completed before the event starts or after it ends do not count.'
     ),

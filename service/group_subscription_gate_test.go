@@ -164,7 +164,7 @@ func TestNewBillingSessionGroupBillingDatabaseMatrix(t *testing.T) {
 				common.SetDatabaseTypes(previousMainType, previousLogType)
 				require.NoError(t, sqlDB.Close())
 			})
-			require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.UserGiftQuota{},
+			require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{},
 				&model.SubscriptionPlan{}, &model.UserSubscription{}, &model.SubscriptionPreConsumeRecord{}))
 			versionQuery := "SELECT version()"
 			if dialect.name == common.DatabaseTypeSQLite {
@@ -183,7 +183,7 @@ func TestNewBillingSessionGroupBillingDatabaseMatrix(t *testing.T) {
 func resetGroupBillingRecords(t *testing.T) {
 	t.Helper()
 	for _, record := range []any{&model.SubscriptionPreConsumeRecord{}, &model.UserSubscription{},
-		&model.SubscriptionPlan{}, &model.Token{}, &model.UserGiftQuota{}, &model.User{}} {
+		&model.SubscriptionPlan{}, &model.Token{}, &model.User{}} {
 		require.NoError(t, model.DB.Session(&gorm.Session{AllowGlobalUpdate: true}).Unscoped().Delete(record).Error)
 	}
 }

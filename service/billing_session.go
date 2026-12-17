@@ -158,18 +158,6 @@ func (s *BillingSession) GetPreConsumedQuota() int {
 	return s.preConsumedQuota
 }
 
-func (s *BillingSession) GetWalletQuotaAllocation() relaycommon.WalletQuotaAllocation {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	wallet, ok := s.funding.(*WalletFunding)
-	if !ok {
-		return relaycommon.WalletQuotaAllocation{}
-	}
-	allocation := wallet.allocation
-	allocation.GiftQuotas = append([]relaycommon.GiftQuotaAllocation(nil), wallet.allocation.GiftQuotas...)
-	return allocation
-}
-
 func (s *BillingSession) Reserve(targetQuota int) error {
 	return s.reserve(targetQuota, false)
 }

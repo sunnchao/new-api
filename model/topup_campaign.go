@@ -64,7 +64,7 @@ type topupCampaignEventSums struct {
 }
 
 // GrantTopupCampaignBonus counts one completed top-up toward the running
-// campaign and grants any newly unlocked bonus as gift quota. It is
+// campaign and credits any newly unlocked bonus to the user's quota. It is
 // best-effort: a failure is logged and never fails the top-up itself.
 func GrantTopupCampaignBonus(topUp *TopUp, creditedQuota int) {
 	grantTopupCampaignBonusAt(topUp, creditedQuota, time.Now())
@@ -179,8 +179,8 @@ func settleTopupCampaignEventAt(settlement topupCampaignSettlement, now time.Tim
 		}
 
 		total := tierDelta + dayDelta
-		if total > int64(common.MaxQuota) {
-			// Gift quota is bounded by the wallet-safe quota range. Leave the
+		if total > int64(common.MaxWalletQuota) {
+			// The bonus is bounded by the wallet-safe quota range. Leave the
 			// event recorded with zero granted so a later top-up can retry.
 			common.SysError(common.LogText("topup campaign bonus exceeds quota range user_id=%d source=%s source_id=%d quota=%d", settlement.userId, settlement.source, settlement.sourceId, total))
 			return nil
@@ -188,13 +188,16 @@ func settleTopupCampaignEventAt(settlement topupCampaignSettlement, now time.Tim
 		if total <= 0 {
 			return nil
 		}
-		// Use the event id as the gift source id: it is unique across top-up
-		// orders and redemption codes, which the gift unique key requires.
-		expiresAt := operation_setting.GetTopupBonusGiftQuotaExpirationPolicy().ExpiresAt(now)
-		if _, err := GrantGiftQuota(tx, settlement.userId, GiftQuotaSourceTopupBonus, event.Id, int(total), now, expiresAt); err != nil {
-			// The event stays recorded with zero granted; the next top-up
-			// recomputes the shortfall from the stored targets.
-			common.SysError(common.LogText("topup campaign bonus grant failed user_id=%d source=%s source_id=%d quota=%d: %s", settlement.userId, settlement.source, settlement.sourceId, total, err.Error()))
+		result := tx.Model(&User{}).
+			Where("id = ? AND quota <= ?", settlement.userId, common.MaxWalletQuota-total).
+			Update("quota", gorm.Expr("quota + ?", total))
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			// The user reached the wallet ceiling (or no longer exists): keep
+			// the event with zero granted so a later top-up can retry.
+			common.SysError(common.LogText("topup campaign bonus credit failed user_id=%d source=%s source_id=%d quota=%d", settlement.userId, settlement.source, settlement.sourceId, total))
 			return nil
 		}
 		if err := tx.Model(&TopupCampaignEvent{}).Where("id = ?", event.Id).Updates(map[string]any{
@@ -212,6 +215,7 @@ func settleTopupCampaignEventAt(settlement topupCampaignSettlement, now time.Tim
 		return TopupCampaignGrant{}
 	}
 	if grant.Total() > 0 {
+		syncCreditUserQuotaCache(settlement.userId, int(grant.Total()), common.LogText("topup campaign bonus"))
 		RecordLog(settlement.userId, LogTypeTopup, common.NewMessage("Top-up campaign bonus granted: {{quota}}", map[string]any{
 			"quota": logger.FormatQuota(int(grant.Total())),
 		}), nil)

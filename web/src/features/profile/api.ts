@@ -31,7 +31,6 @@ import type {
   CheckinResponse,
   AccountSecurityResult,
   EmailBindingFlow,
-  GiftQuotaHistoryPage
 } from './types'
 
 // ============================================================================
@@ -125,17 +124,6 @@ export function deleteUserAccount(
     }),
     'Failed to delete account'
   )
-}
-
-export async function getGiftQuotaHistory(
-  page: number,
-  pageSize: number
-): Promise<ApiResponse<GiftQuotaHistoryPage>> {
-  const res = await api.get('/api/user/gift-quota/history', {
-    params: { p: page, page_size: pageSize },
-    skipBusinessError: true,
-  })
-  return res.data
 }
 
 // ============================================================================

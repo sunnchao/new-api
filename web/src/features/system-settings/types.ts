@@ -368,8 +368,6 @@ export type BillingSettings = {
   'checkin_setting.enabled': boolean
   'checkin_setting.min_quota': number
   'checkin_setting.max_quota': number
-  'gift_quota_expiration_setting.checkin': string
-  'gift_quota_expiration_setting.topup_bonus': string
   'topup_campaign_setting.enabled': boolean
   'topup_campaign_setting.campaign_key': string
   'topup_campaign_setting.start_time': number

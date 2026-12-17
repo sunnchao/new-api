@@ -60,15 +60,14 @@ type topupCallbackFlowFixture struct {
 }
 
 type topupCallbackFlowCampaign struct {
-	key           string
-	enabled       bool
-	start, end    int64
-	dayStart      int64
-	dayEnd        int64
-	dayRate       float64
-	tiers         string
-	periods       string
-	giftExpiresIn string
+	key        string
+	enabled    bool
+	start, end int64
+	dayStart   int64
+	dayEnd     int64
+	dayRate    float64
+	tiers      string
+	periods    string
 }
 
 type topupCallbackFlowCampaignResponse struct {
@@ -188,8 +187,7 @@ func setupTopupCallbackFlowTest(t *testing.T, gateway topupCallbackFlowGateway) 
 	require.NoError(t, db.Raw(versionSQL).Scan(&version).Error)
 	t.Logf("%s database version: %s", gateway.kind, version)
 	require.NoError(t, db.AutoMigrate(
-		&model.User{}, &model.TopUp{}, &model.Redemption{}, &model.TopupCampaignEvent{},
-		&model.UserGiftQuota{}, &model.Log{}, &model.SubscriptionOrder{}, &model.Option{},
+		&model.User{}, &model.TopUp{}, &model.Redemption{}, &model.TopupCampaignEvent{}, &model.Log{}, &model.SubscriptionOrder{}, &model.Option{},
 	))
 	connection, err := db.DB()
 	require.NoError(t, err)
@@ -290,24 +288,17 @@ func setTopupCallbackFlowCampaign(t *testing.T, campaign topupCallbackFlowCampai
 	if campaign.periods != "" {
 		periods = campaign.periods
 	}
-	giftPolicy := `{"mode":"permanent","unit":"day"}`
-	if campaign.giftExpiresIn != "" {
-		giftPolicy = campaign.giftExpiresIn
-	}
 	require.NoError(t, operation_setting.ValidateTopupCampaignOption(operation_setting.TopupCampaignPeriodsOption, periods))
-	require.NoError(t, operation_setting.ValidateGiftQuotaExpirationOption(operation_setting.GiftQuotaTopupBonusExpirationOption, giftPolicy))
 	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
-		"topup_campaign_setting.periods":            periods,
-		"topup_campaign_setting.enabled":            strconv.FormatBool(campaign.enabled),
-		"topup_campaign_setting.campaign_key":       campaign.key,
-		"topup_campaign_setting.start_time":         strconv.FormatInt(campaign.start, 10),
-		"topup_campaign_setting.end_time":           strconv.FormatInt(campaign.end, 10),
-		"topup_campaign_setting.day_bonus_start":    strconv.FormatInt(campaign.dayStart, 10),
-		"topup_campaign_setting.day_bonus_end":      strconv.FormatInt(campaign.dayEnd, 10),
-		"topup_campaign_setting.day_bonus_rate":     strconv.FormatFloat(campaign.dayRate, 'f', -1, 64),
-		"topup_campaign_setting.tiers":              campaign.tiers,
-		"gift_quota_expiration_setting.checkin":     giftPolicy,
-		"gift_quota_expiration_setting.topup_bonus": giftPolicy,
+		"topup_campaign_setting.periods":         periods,
+		"topup_campaign_setting.enabled":         strconv.FormatBool(campaign.enabled),
+		"topup_campaign_setting.campaign_key":    campaign.key,
+		"topup_campaign_setting.start_time":      strconv.FormatInt(campaign.start, 10),
+		"topup_campaign_setting.end_time":        strconv.FormatInt(campaign.end, 10),
+		"topup_campaign_setting.day_bonus_start": strconv.FormatInt(campaign.dayStart, 10),
+		"topup_campaign_setting.day_bonus_end":   strconv.FormatInt(campaign.dayEnd, 10),
+		"topup_campaign_setting.day_bonus_rate":  strconv.FormatFloat(campaign.dayRate, 'f', -1, 64),
+		"topup_campaign_setting.tiers":           campaign.tiers,
 	}))
 	settings := operation_setting.GetTopupCampaignSetting()
 	assert.Equal(t, campaign.enabled, settings.Enabled)
@@ -331,7 +322,6 @@ func (f *topupCallbackFlowFixture) reset(t *testing.T, campaign topupCallbackFlo
 	t.Helper()
 	setTopupCallbackFlowCampaign(t, campaign)
 	require.NoError(t, model.DB.Exec("DELETE FROM logs").Error)
-	require.NoError(t, model.DB.Exec("DELETE FROM user_gift_quotas").Error)
 	require.NoError(t, model.DB.Exec("DELETE FROM topup_campaign_events").Error)
 	require.NoError(t, model.DB.Exec("DELETE FROM redemptions").Error)
 	require.NoError(t, model.DB.Exec("DELETE FROM top_ups").Error)
@@ -568,12 +558,12 @@ func topupCallbackFlowLedger(t *testing.T, userID int) (int, int64, int64) {
 	t.Helper()
 	user := &model.User{}
 	require.NoError(t, model.DB.Select("quota").Where("id = ?", userID).First(user).Error)
-	var events, gift int64
+	var events, bonus int64
 	require.NoError(t, model.DB.Model(&model.TopupCampaignEvent{}).Where("user_id = ?", userID).Count(&events).Error)
-	require.NoError(t, model.DB.Model(&model.UserGiftQuota{}).
-		Where("user_id = ? AND source = ?", userID, model.GiftQuotaSourceTopupBonus).
-		Select("COALESCE(SUM(quota), 0)").Scan(&gift).Error)
-	return user.Quota, events, gift
+	require.NoError(t, model.DB.Model(&model.TopupCampaignEvent{}).
+		Where("user_id = ?", userID).
+		Select("COALESCE(SUM(tier_bonus_granted + day_bonus_granted), 0)").Scan(&bonus).Error)
+	return user.Quota, events, bonus
 }
 
 func topupCallbackFlowCampaignSelf(t *testing.T, userID int) gin.H {
@@ -600,14 +590,14 @@ func TestTopupCallbackFlow(t *testing.T) {
 			}
 			topupCallbackFlowOrder(t, tradeNo, common.TopUpStatusSuccess)
 			quota, events, gift := topupCallbackFlowLedger(t, fixture.userID)
-			assert.Equal(t, topupCallbackFlowQuota(400), quota)
+			assert.Equal(t, topupCallbackFlowQuota(440), quota)
 			assert.EqualValues(t, 1, events)
 			assert.Equal(t, int64(topupCallbackFlowQuota(40)), gift)
 
 			replay := fixture.success(t, tradeNo, 400)
 			assert.Equal(t, http.StatusOK, replay.Code)
 			quota, events, gift = topupCallbackFlowLedger(t, fixture.userID)
-			assert.Equal(t, topupCallbackFlowQuota(400), quota)
+			assert.Equal(t, topupCallbackFlowQuota(440), quota)
 			assert.EqualValues(t, 1, events)
 			assert.Equal(t, int64(topupCallbackFlowQuota(40)), gift)
 
@@ -805,9 +795,9 @@ func TestTopupCallbackFlowBoundaries(t *testing.T) {
 				order := gateway.newOrder(t, fixture, fixture.userID, tradeNo, amount, money, common.TopUpStatusPending)
 				assert.Equal(t, http.StatusOK, fixture.success(t, tradeNo, 100).Code)
 				quota, events, gift := topupCallbackFlowLedger(t, fixture.userID)
-				assert.Equal(t, topupCallbackFlowQuota(100), quota)
+				assert.Equal(t, topupCallbackFlowQuota(110), quota)
 				assert.EqualValues(t, 2, events)
-				assert.Equal(t, int64(topupCallbackFlowQuota(10)), gift)
+				assert.Equal(t, int64(topupCallbackFlowQuota(50)), gift)
 				self := topupCallbackFlowCampaignSelf(t, fixture.userID)
 				assert.Equal(t, float64(100), self["cumulative_amount"])
 				assert.Equal(t, float64(10), self["tier_bonus_granted"])
@@ -856,7 +846,7 @@ func TestTopupCallbackFlowBoundaries(t *testing.T) {
 				assert.Equal(t, http.StatusOK, response.Code)
 				topupCallbackFlowOrder(t, tradeNo, common.TopUpStatusSuccess)
 				quota, events, gift := topupCallbackFlowLedger(t, fixture.userID)
-				assert.Equal(t, topupCallbackFlowQuota(100), quota)
+				assert.Equal(t, topupCallbackFlowQuota(110), quota)
 				assert.EqualValues(t, 1, events)
 				assert.Equal(t, int64(topupCallbackFlowQuota(10)), gift)
 				self := topupCallbackFlowCampaignSelf(t, fixture.userID)
@@ -876,49 +866,22 @@ func TestTopupCallbackFlowBoundaries(t *testing.T) {
 				assert.Zero(t, gift)
 			})
 
-			t.Run("gift quota ceiling records zero bonus", func(t *testing.T) {
+			t.Run("wallet ceiling records zero bonus", func(t *testing.T) {
 				fixture.reset(t, defaultCampaign())
-				require.NoError(t, model.DB.Create(&model.UserGiftQuota{
-					UserId: fixture.userID, Source: model.GiftQuotaSourceCheckin, SourceId: 9002,
-					Quota: common.MaxQuota - 1, RemainingQuota: common.MaxQuota - 1,
-					CreatedAt: fixture.now.Unix(), ExpiresAt: 0,
-				}).Error)
-				tradeNo := topupCallbackFlowTradeNo("callback-flow-gift-ceiling", fixture.userID)
+				require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", fixture.userID).
+					Update("quota", common.MaxWalletQuota-topupCallbackFlowQuota(100)).Error)
+				tradeNo := topupCallbackFlowTradeNo("callback-flow-bonus-ceiling", fixture.userID)
 				order := gateway.newOrder(t, fixture, fixture.userID, tradeNo, amount, money, common.TopUpStatusPending)
 				assert.Equal(t, http.StatusOK, fixture.success(t, tradeNo, 100).Code)
 				topupCallbackFlowOrder(t, tradeNo, common.TopUpStatusSuccess)
 				quota, events, gift := topupCallbackFlowLedger(t, fixture.userID)
-				assert.Equal(t, topupCallbackFlowQuota(100), quota)
+				assert.Equal(t, common.MaxWalletQuota, quota)
 				assert.EqualValues(t, 1, events)
 				assert.Zero(t, gift)
 				event := &model.TopupCampaignEvent{}
 				require.NoError(t, model.DB.Where("source = ? AND source_id = ?", model.TopupCampaignSourceTopUp, order.Id).First(event).Error)
 				assert.Zero(t, event.TierBonusGranted)
 				assert.Zero(t, event.DayBonusGranted)
-				balance, err := model.GetUserQuotaBalance(fixture.userID, time.Now().Unix())
-				require.NoError(t, err)
-				assert.Equal(t, common.MaxQuota-1, balance.Gift)
-			})
-
-			t.Run("gift quota expiration policy is observable in the balance", func(t *testing.T) {
-				expires := defaultCampaign()
-				expires.key = "callback-flow-expires"
-				expires.giftExpiresIn = `{"mode":"duration","unit":"day","value":1}`
-				fixture.reset(t, expires)
-				assert.Greater(t, operation_setting.GetTopupBonusGiftQuotaExpirationPolicy().ExpiresAt(fixture.now), fixture.now.Unix())
-				tradeNo := topupCallbackFlowTradeNo("callback-flow-expires", fixture.userID)
-				gateway.newOrder(t, fixture, fixture.userID, tradeNo, amount, money, common.TopUpStatusPending)
-				assert.Equal(t, http.StatusOK, fixture.success(t, tradeNo, 100).Code)
-				gift := &model.UserGiftQuota{}
-				require.NoError(t, model.DB.Where("source = ?", model.GiftQuotaSourceTopupBonus).Order("id DESC").First(gift).Error)
-				assert.Greater(t, gift.ExpiresAt, fixture.now.Unix())
-				assert.InDelta(t, fixture.now.Add(24*time.Hour).Unix(), gift.ExpiresAt, 5)
-				active, err := model.GetUserQuotaBalance(fixture.userID, time.Now().Unix())
-				require.NoError(t, err)
-				assert.Equal(t, topupCallbackFlowQuota(10), active.Gift)
-				expired, err := model.GetUserQuotaBalance(fixture.userID, gift.ExpiresAt+1)
-				require.NoError(t, err)
-				assert.Zero(t, expired.Gift)
 			})
 
 			t.Run("concurrent duplicate callbacks credit exactly once", func(t *testing.T) {
@@ -945,7 +908,7 @@ func TestTopupCallbackFlowBoundaries(t *testing.T) {
 				}
 				topupCallbackFlowOrder(t, tradeNo, common.TopUpStatusSuccess)
 				quota, events, gift := topupCallbackFlowLedger(t, fixture.userID)
-				assert.Equal(t, topupCallbackFlowQuota(100), quota)
+				assert.Equal(t, topupCallbackFlowQuota(110), quota)
 				assert.EqualValues(t, 1, events)
 				assert.Equal(t, int64(topupCallbackFlowQuota(10)), gift)
 			})
@@ -984,7 +947,7 @@ func TestTopupCallbackFlowGatewaySignatures(t *testing.T) {
 		assert.Equal(t, http.StatusOK, topupCallbackFlowServe(fixture.router, waffoFlowRequest(t, payload, signature)).Code)
 		topupCallbackFlowOrder(t, tradeNo, common.TopUpStatusSuccess)
 		quota, events, gift := topupCallbackFlowLedger(t, fixture.userID)
-		assert.Equal(t, topupCallbackFlowQuota(100), quota)
+		assert.Equal(t, topupCallbackFlowQuota(110), quota)
 		assert.EqualValues(t, 1, events)
 		assert.Equal(t, int64(topupCallbackFlowQuota(10)), gift)
 
@@ -993,7 +956,7 @@ func TestTopupCallbackFlowGatewaySignatures(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, topupCallbackFlowServe(fixture.router, waffoFlowRequest(t, waffoFlowPayload(t, other, "PAY_SUCCESS"), signature)).Code)
 		topupCallbackFlowOrder(t, other, common.TopUpStatusPending)
 		quota, events, gift = topupCallbackFlowLedger(t, fixture.userID)
-		assert.Equal(t, topupCallbackFlowQuota(100), quota)
+		assert.Equal(t, topupCallbackFlowQuota(110), quota)
 		assert.EqualValues(t, 1, events)
 		assert.Equal(t, int64(topupCallbackFlowQuota(10)), gift)
 	})
@@ -1005,7 +968,7 @@ func TestTopupCallbackFlowGatewaySignatures(t *testing.T) {
 		assert.Equal(t, http.StatusOK, topupCallbackFlowServe(fixture.router, pancakeFlowSignedRequest(t, fixture, tradeNo)).Code)
 		topupCallbackFlowOrder(t, tradeNo, common.TopUpStatusSuccess)
 		quota, events, gift := topupCallbackFlowLedger(t, fixture.userID)
-		assert.Equal(t, topupCallbackFlowQuota(100), quota)
+		assert.Equal(t, topupCallbackFlowQuota(110), quota)
 		assert.EqualValues(t, 1, events)
 		assert.Equal(t, int64(topupCallbackFlowQuota(10)), gift)
 
@@ -1016,7 +979,7 @@ func TestTopupCallbackFlowGatewaySignatures(t *testing.T) {
 		assert.Equal(t, http.StatusUnauthorized, topupCallbackFlowServe(fixture.router, bad).Code)
 		topupCallbackFlowOrder(t, other, common.TopUpStatusPending)
 		quota, events, gift = topupCallbackFlowLedger(t, fixture.userID)
-		assert.Equal(t, topupCallbackFlowQuota(100), quota)
+		assert.Equal(t, topupCallbackFlowQuota(110), quota)
 		assert.EqualValues(t, 1, events)
 		assert.Equal(t, int64(topupCallbackFlowQuota(10)), gift)
 	})
@@ -1035,7 +998,7 @@ func TestTopupCallbackFlowGatewaySignatures(t *testing.T) {
 			assert.Equal(t, "success", response.Body.String())
 		}
 		quota, events, gift := topupCallbackFlowLedger(t, fixture.userID)
-		assert.Equal(t, topupCallbackFlowQuota(400), quota)
+		assert.Equal(t, topupCallbackFlowQuota(440), quota)
 		assert.EqualValues(t, 3, events)
 		assert.Equal(t, int64(topupCallbackFlowQuota(40)), gift)
 		var grants []int64
@@ -1070,7 +1033,7 @@ func TestTopupCallbackFlowGatewaySignatures(t *testing.T) {
 			Where("source_id = ?", firstOrderID).Pluck("source", &sources).Error)
 		assert.ElementsMatch(t, []string{model.TopupCampaignSourceTopUp, model.TopupCampaignSourceRedemption}, sources)
 		quota, events, gift = topupCallbackFlowLedger(t, fixture.userID)
-		assert.Equal(t, topupCallbackFlowQuota(500), quota)
+		assert.Equal(t, topupCallbackFlowQuota(540), quota)
 		assert.EqualValues(t, 4, events)
 		assert.Equal(t, int64(topupCallbackFlowQuota(40)), gift)
 	})

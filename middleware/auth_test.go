@@ -35,7 +35,7 @@ func setupDashboardAuthMiddlewareTest(t *testing.T) {
 	previousSecret := common.SessionSecret
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserGiftQuota{}, &model.UserSession{}, &model.AuditLog{}, &model.UserAccessToken{}, &model.Option{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.AuditLog{}, &model.UserAccessToken{}, &model.Option{}))
 	model.DB = db
 	model.LOG_DB = db
 	common.SetMainDatabaseType(common.DatabaseTypeSQLite)
@@ -672,7 +672,7 @@ func TestTokenAuthSubscriptionGatedGroupRequiresExplicitActiveSubscription(t *te
 	setupDashboardAuthMiddlewareTest(t)
 	// InitLogDB is the exported path that initializes the reserved-word column names used by token lookups.
 	require.NoError(t, model.InitLogDB())
-	require.NoError(t, model.DB.AutoMigrate(&model.Token{}, &model.SubscriptionPlan{}, &model.UserSubscription{}, &model.UserGiftQuota{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.Token{}, &model.SubscriptionPlan{}, &model.UserSubscription{}))
 
 	originalUsableGroups := setting.UserUsableGroups2JSONString()
 	originalRatios := ratio_setting.GroupRatio2JSONString()

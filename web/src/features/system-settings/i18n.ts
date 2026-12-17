@@ -3,16 +3,6 @@ import i18n from '@/i18n/config'
 export const systemSettingsI18nResources = {
   en: {
     translation: {
-      'Gift Quota Expiration': 'Gift Quota Expiration',
-      'Check-in gift quota expiration': 'Check-in gift quota expiration',
-      'Top-up bonus quota expiration': 'Top-up bonus quota expiration',
-      'Enter a valid duration': 'Enter a valid duration',
-      'Expiration policy': 'Expiration policy',
-      Permanent: 'Permanent',
-      'Fixed duration': 'Fixed duration',
-      'Validity period': 'Validity period',
-      Days: 'Days',
-      Months: 'Months',
       'Allow subscription purchases for invoices':
         'Allow subscription purchases for invoices',
       'Protect login and registration with Cloudflare Turnstile':
@@ -68,16 +58,6 @@ export const systemSettingsI18nResources = {
   },
   zhCN: {
     translation: {
-      'Gift Quota Expiration': '赠送额度有效期',
-      'Check-in gift quota expiration': '签到赠送额度有效期',
-      'Top-up bonus quota expiration': '充值赠送额度有效期',
-      'Enter a valid duration': '请输入有效的有效期',
-      'Expiration policy': '有效期方式',
-      Permanent: '永久',
-      'Fixed duration': '固定时长',
-      'Validity period': '有效期时长',
-      Days: '天',
-      Months: '个月',
       'Allow subscription purchases for invoices': '允许订阅购买记录开票',
       'Protect login and registration with Cloudflare Turnstile':
         '使用 Cloudflare Turnstile 保护登录和注册',
@@ -128,16 +108,6 @@ export const systemSettingsI18nResources = {
   },
   zhTW: {
     translation: {
-      'Gift Quota Expiration': '贈送額度有效期',
-      'Check-in gift quota expiration': '簽到贈送額度有效期',
-      'Top-up bonus quota expiration': '儲值贈送額度有效期',
-      'Enter a valid duration': '請輸入有效的有效期',
-      'Expiration policy': '有效期方式',
-      Permanent: '永久',
-      'Fixed duration': '固定時長',
-      'Validity period': '有效期時長',
-      Days: '天',
-      Months: '個月',
       'Client restrictions': '客戶端限制',
       'Limit which clients can use each group. A group with no client selected is unrestricted.':
         '限制每個分組可使用的客戶端。未選擇任何客戶端的分組不受限制。',
@@ -174,17 +144,6 @@ export const systemSettingsI18nResources = {
   },
   fr: {
     translation: {
-      'Gift Quota Expiration': 'Expiration du quota offert',
-      'Check-in gift quota expiration':
-        'Expiration du quota offert par pointage',
-      'Top-up bonus quota expiration': 'Expiration du quota bonus de recharge',
-      'Enter a valid duration': 'Saisissez une durée valide',
-      'Expiration policy': "Mode d'expiration",
-      Permanent: 'Permanent',
-      'Fixed duration': 'Durée fixe',
-      'Validity period': 'Durée de validité',
-      Days: 'Jours',
-      Months: 'Mois',
       'Allow subscription purchases for invoices':
         "Autoriser les achats d'abonnement pour les factures",
       'Protect login and registration with Cloudflare Turnstile':
@@ -241,16 +200,6 @@ export const systemSettingsI18nResources = {
   },
   ja: {
     translation: {
-      'Gift Quota Expiration': '付与クォータの有効期限',
-      'Check-in gift quota expiration': 'チェックイン付与クォータの有効期限',
-      'Top-up bonus quota expiration': 'チャージ特典クォータの有効期限',
-      'Enter a valid duration': '有効な期間を入力してください',
-      'Expiration policy': '有効期限の設定',
-      Permanent: '無期限',
-      'Fixed duration': '期間を設定',
-      'Validity period': '有効期間',
-      Days: '日',
-      Months: 'か月',
       'Allow subscription purchases for invoices':
         'サブスクリプション購入の請求書発行を許可',
       'Protect login and registration with Cloudflare Turnstile':
@@ -307,18 +256,6 @@ export const systemSettingsI18nResources = {
   },
   ru: {
     translation: {
-      'Gift Quota Expiration': 'Срок действия подарочной квоты',
-      'Check-in gift quota expiration':
-        'Срок действия квоты за ежедневную отметку',
-      'Top-up bonus quota expiration':
-        'Срок действия бонусной квоты пополнения',
-      'Enter a valid duration': 'Укажите корректный срок',
-      'Expiration policy': 'Режим срока действия',
-      Permanent: 'Бессрочно',
-      'Fixed duration': 'Ограниченный срок',
-      'Validity period': 'Срок действия',
-      Days: 'Дни',
-      Months: 'Месяцы',
       'Allow subscription purchases for invoices':
         'Разрешить выставлять счета за покупки подписок',
       'Protect login and registration with Cloudflare Turnstile':
@@ -374,16 +311,6 @@ export const systemSettingsI18nResources = {
   },
   vi: {
     translation: {
-      'Gift Quota Expiration': 'Thời hạn hạn mức được tặng',
-      'Check-in gift quota expiration': 'Thời hạn hạn mức tặng khi điểm danh',
-      'Top-up bonus quota expiration': 'Thời hạn hạn mức thưởng nạp tiền',
-      'Enter a valid duration': 'Nhập thời hạn hợp lệ',
-      'Expiration policy': 'Cách hết hạn',
-      Permanent: 'Vĩnh viễn',
-      'Fixed duration': 'Thời hạn cố định',
-      'Validity period': 'Thời hạn hiệu lực',
-      Days: 'Ngày',
-      Months: 'Tháng',
       'Allow subscription purchases for invoices':
         'Cho phép mua gói đăng ký để xuất hóa đơn',
       'Protect login and registration with Cloudflare Turnstile':

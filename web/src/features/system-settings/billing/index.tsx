@@ -116,10 +116,6 @@ const defaultBillingSettings: BillingSettings = {
   'checkin_setting.enabled': false,
   'checkin_setting.min_quota': 1000,
   'checkin_setting.max_quota': 10000,
-  'gift_quota_expiration_setting.checkin':
-    '{"mode":"permanent","unit":"day","value":0}',
-  'gift_quota_expiration_setting.topup_bonus':
-    '{"mode":"permanent","unit":"day","value":0}',
   'topup_campaign_setting.enabled': true,
   'topup_campaign_setting.campaign_key': '2026-double-11',
   'topup_campaign_setting.start_time': 1793894400,

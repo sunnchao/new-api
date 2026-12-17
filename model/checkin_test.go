@@ -3,7 +3,6 @@ package model
 import (
 	"fmt"
 	"testing"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -45,9 +44,7 @@ func TestUserCheckinRejectsSameIPToday(t *testing.T) {
 	first, err := UserCheckin(1001, "203.0.113.10")
 	require.NoError(t, err)
 	assert.Equal(t, "203.0.113.10", first.RequestIP)
-	balance, err := GetUserQuotaBalance(1001, time.Now().Unix())
-	require.NoError(t, err)
-	assert.Equal(t, UserQuotaBalance{Regular: 0, Gift: 10, Total: 10}, balance)
+	assert.Equal(t, 10, getUserQuotaForPaymentGuardTest(t, 1001))
 
 	second, err := UserCheckin(1002, "203.0.113.10")
 	require.Error(t, err)

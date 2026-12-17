@@ -288,7 +288,7 @@ func MessageWithRequestId(message string, id string) string {
 		newMessage = requestIdRegex.ReplaceAllString(newMessage, "")
 	}
 
-	return fmt.Sprintf("%s (request id: %s)", newMessage, id)
+	return fmt.Sprintf("%s (request id: %s)", PublicErrorText(newMessage), id)
 }
 
 func RandomSleep() {

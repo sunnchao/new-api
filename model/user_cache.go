@@ -3,7 +3,6 @@ package model
 import (
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -84,11 +83,6 @@ func populateUserCache(user User) error {
 	if !common.RedisEnabled {
 		return nil
 	}
-	balance, err := GetUserQuotaBalance(user.Id, time.Now().Unix())
-	if err != nil {
-		return err
-	}
-	user.Quota = balance.Total
 	return writeUserCache(user.ToBaseUser(), true)
 }
 
@@ -117,17 +111,12 @@ func GetUserCache(userId int) (*UserBase, error) {
 	if err != nil {
 		return nil, err
 	}
-	balance, err := GetUserQuotaBalance(userId, time.Now().Unix())
-	if err != nil {
-		return nil, err
-	}
-	user.Quota = balance.Total
 	if common.RedisEnabled {
 		floor, floorErr := getUserAuthVersionFloor(userId)
 		if floorErr == nil && floor > user.AuthVersion {
 			return nil, ErrUserAuthCachePending
 		}
-		if err := writeUserCache(user.ToBaseUser(), true); err != nil {
+		if err := populateUserCache(*user); err != nil {
 			if errors.Is(err, ErrUserAuthCachePending) {
 				return nil, err
 			}
@@ -189,6 +178,7 @@ func syncCreditUserQuotaCache(userId int, quota int, operation string) {
 	if err := cacheIncrUserQuota(userId, int64(quota)); err != nil {
 		common.SysLog(common.LogText("failed to sync %s credit to user quota cache: %s", operation, err.Error()))
 	}
+	rearmWalletQuotaReminderIfRecovered(userId)
 }
 
 // Helper functions to get individual fields if needed

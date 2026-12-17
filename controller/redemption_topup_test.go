@@ -28,7 +28,7 @@ func setupRedemptionTopUpControllerTestDB(t *testing.T) *gorm.DB {
 
 	model.DB = db
 	model.LOG_DB = db
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserGiftQuota{}, &model.Redemption{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Redemption{}))
 
 	t.Cleanup(func() {
 		sqlDB, err := db.DB()

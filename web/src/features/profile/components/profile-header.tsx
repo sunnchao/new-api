@@ -17,7 +17,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Activity, BarChart3, WalletCards } from 'lucide-react'
-import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { StatusBadge } from '@/components/status-badge'
@@ -28,11 +27,9 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { formatCompactNumber, formatQuota } from '@/lib/format'
 import { getRoleLabel } from '@/lib/roles'
-import { cn } from '@/lib/utils'
 
 import { getDisplayName } from '../lib'
 import type { UserProfile } from '../types'
-import { GiftQuotaHistoryDialog } from './dialogs/gift-quota-history-dialog'
 
 // ============================================================================
 // Profile Header Component
@@ -90,18 +87,14 @@ export function ProfileHeader({ profile, loading }: ProfileHeaderProps) {
   const stats: {
     label: string
     value: string
-    description: ReactNode
-    showDescriptionOnMobile?: boolean
+    description: string
     icon: typeof WalletCards
     tone: IconBadgeTone
   }[] = [
     {
       label: t('Current Balance'),
       value: formatQuota(profile.quota),
-      description: (
-        <GiftQuotaHistoryDialog giftQuota={profile.gift_quota ?? 0} />
-      ),
-      showDescriptionOnMobile: true,
+      description: t('Remaining quota'),
       icon: WalletCards,
       tone: 'success',
     },
@@ -126,18 +119,16 @@ export function ProfileHeader({ profile, loading }: ProfileHeaderProps) {
       <CardContent className='p-3 sm:p-5'>
         <div className='flex items-center gap-3 text-left sm:gap-4'>
           <Avatar className='ring-background h-12 w-12 rounded-xl text-sm ring-2 sm:h-16 sm:w-16 sm:rounded-2xl sm:text-lg sm:ring-4'>
-            {
-              profile.avatar_url ? (
-                <AvatarImage src={profile.avatar_url} alt={avatarName} />
-              ) : (
-                  <AvatarFallback
-                    className='rounded-xl font-semibold text-white sm:rounded-2xl'
-                    style={avatarFallbackStyle}
-                  >
-                    {avatarFallback}
-                  </AvatarFallback>
-              )
-            }
+            {profile.avatar_url ? (
+              <AvatarImage src={profile.avatar_url} alt={avatarName} />
+            ) : (
+              <AvatarFallback
+                className='rounded-xl font-semibold text-white sm:rounded-2xl'
+                style={avatarFallbackStyle}
+              >
+                {avatarFallback}
+              </AvatarFallback>
+            )}
           </Avatar>
 
           <div className='min-w-0 flex-1 space-y-1.5 sm:space-y-3'>
@@ -191,12 +182,7 @@ export function ProfileHeader({ profile, loading }: ProfileHeaderProps) {
               <div className='text-foreground mt-1.5 truncate font-mono text-lg font-bold tracking-tight tabular-nums sm:mt-2 sm:text-2xl'>
                 {item.value}
               </div>
-              <div
-                className={cn(
-                  'text-muted-foreground/60 mt-1 text-xs',
-                  !item.showDescriptionOnMobile && 'hidden md:block'
-                )}
-              >
+              <div className='text-muted-foreground/60 mt-1 hidden text-xs md:block'>
                 {item.description}
               </div>
             </div>
