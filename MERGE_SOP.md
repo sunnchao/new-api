@@ -212,3 +212,60 @@
   - `Release (Linux, macOS, Windows)` — run `50095154012`：首次运行三个平台的前端/后端构建均成功，但并发创建 GitHub Release 时 GitHub API 返回 500，导致 `Release` 步骤失败；使用 `gh run rerun 50095154012 --failed` 重跑后成功（Linux/macOS/Windows 全部任务成功，`v1.1.217` Release 已发布，包含 Linux amd64/arm64、macOS、Windows 可执行文件及对应 checksums 与 `THIRD-PARTY-LICENSES.md`）。
   - `Publish Docker image (Multi Registries, native amd64+arm64)` — run `50095154023`：成功（amd64/arm64 镜像构建推送与多架构 manifest 均成功）。
   - `Build Electron App` — run `50095154006`：成功（Windows 构建与 release 均成功）。
+
+### 2026-12-19 — 合并 upstream/main 到 main_sunnchao（版本 v1.1.218）
+
+#### 基本轨迹
+
+- 合并提交：`1b11531f4` — `Merge upstream/main into main_sunnchao`
+- 合并前本地 HEAD：`192755023`（`docs: record v1.1.217 workflow results in merge SOP`）
+- 上游 HEAD：`bd900c868`（`feat(gemini): support gemini-helium thinking levels (#8689)`）
+- merge-base：`1ed507031`
+- 上一次上游同步：`e704f4c22`（将 `1ed507031` 合入本地 `97466c8c7`）
+- 合并前本地独有提交（自上次同步以来）：
+  - `2bc569a98` `docs: add merge SOP and upstream merge record`
+  - `0271d743f` `chore(release): bump version to v1.1.217`
+  - `192755023` `docs: record v1.1.217 workflow results in merge SOP`
+- 上游新增提交：4 个，涉及 33 个文件，`+2245 / -353`
+- 合并提交相对本地第一父提交：33 个文件，`+2245 / -353`
+
+#### 上游提交清单（`1ed507031..bd900c868`）
+
+- `f45ab1c2d` feat(plugins): let task routes collect misses and pass errors (#8434)
+- `dcd91be65` fix(relaykit): accept flat custom tools and tool_choice in Chat-to-Responses conversion
+- `014325359` feat(plugins): make plugin concurrency, parked limit and idle pool configurable
+- `bd900c868` feat(gemini): support gemini-helium thinking levels (#8689)
+
+#### 冲突文件与解决方案
+
+| 文件 | 解决方案 |
+| --- | --- |
+| `middleware/auth.go` | 保留本地订阅专属分组放行校验（`service.IsGroupUnlockedBySubscription`），数据库异常继续返回 500 `abortWithOpenAiMessage`，未解锁时的 403 拒绝改为调用上游新增的 `abortTokenAuthMessage`，以兼容插件 `earlyNativeError` 早期错误格式定制。 |
+| `pluginkit/meta.go` | 在 `metaFields` 白名单中同时保留上游新增的 `earlyNativeError` 与本地 `billing` 字段。 |
+| `pluginkit/v1.d.ts` | 在 `Meta` 接口定义中同时保留上游新增的 `earlyNativeError` 及注释与本地 `billing?: {requestRules: {fixedPriceUnit: "request" | "image"}}` 声明。 |
+
+#### 本次本地特性保留与复核说明
+
+- 本次合并无新增或删除本地特性，也未涉及前端文件变更。
+- 复核其余 7 个本地与上游重叠的自动合并文件（`common/init.go`、`middleware/utils.go`、`pkg/jsplugin/host.go`、`pluginkit/host.go`、`pluginkit/v1.md`、`pluginkit/v1.schema.json`、`relay/relay_task.go`），确认无语义冲突：
+  - 保留本地环境默认值（`CRITICAL_RATE_LIMIT`、`GENERATE_DEFAULT_TOKEN`、`ERROR_LOG_ENABLED`）、自定义路由保留前缀（`/admin-tokens`、`/my-subscriptions`、`/tickets`）、`abortWithMidjourneyMessage` 用户日志格式、任务计费按 `info.UsingGroup` 传参以及 billing-only 插件文档与 Schema 声明。
+  - 完整合入上游任务路由缺失收集（`missing: "collect"`）、结构化上游错误透传（`upstreamError: "structured"`）、早期原生认证错误格式化（`earlyNativeError`）、插件并发/驻留/空闲池环境变量配置（`PLUGIN_CONCURRENCY`、`PLUGIN_MAX_PARKED`、`PLUGIN_IDLE_POOL_SIZE`）、Chat-to-Responses 扁平自定义工具转换修复与 Gemini Helium 思考级别支持。
+- 全量变更清单可用 `git diff --name-status 192755023 1b11531f4` 追溯。
+
+#### 验证结果
+
+- `pluginkit` 独立模块验证：`cd pluginkit && GOWORK=off go build ./... && GOWORK=off go test ./... -count=1`：通过（`2.600s`）。
+- `relaykit` 独立模块验证：`cd relaykit && GOWORK=off go build ./... && GOWORK=off go test ./... -count=1`：全部包通过。
+- `go build ./...`：通过。
+- `go test ./... -run '^$' -count=1`：全部 Go 包编译通过。
+- `go test ./middleware ./pkg/jsplugin ./plugins ./router -count=1`：全部通过（`middleware` `4.215s`、`pkg/jsplugin` `1.030s`、`plugins` `2.560s`、`router` `12.341s`）。
+- `go test ./relay -count=1`：通过（`1.204s`）。
+- `go test ./controller -run 'TestPresentTaskSubmission|TestExecuteTaskSubmission|TestImmediateTaskSettlementDatabase|TestStructuredTaskRetryDatabase|TestStructuredSubmitPreservesRetryPolicy|TestAcceptedSubmitStreamNeverRetries|TestRespondTaskSubmissionErrorWithoutCause' -count=1`：通过（`1.235s`）。
+- `gofmt -w middleware/auth.go pluginkit/meta.go` 与 `git diff --cached --check`：通过，无格式与空白问题。
+
+#### 发布与工作流
+
+- 版本：`v1.1.218`（在合并记录提交之后通过 `chore(release): bump version to v1.1.218` 更新 `VERSION`）
+- 标签：`v1.1.218`（轻量 tag，打在版本提交上）
+- 推送：`main_sunnchao` 分支与 `v1.1.218` tag 推送至 `origin`
+- 工作流监测：见推送后 `gh run list` / `gh run watch` 结果记录。
