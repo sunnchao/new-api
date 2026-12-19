@@ -267,5 +267,8 @@
 
 - 版本：`v1.1.218`（在合并记录提交之后通过 `chore(release): bump version to v1.1.218` 更新 `VERSION`）
 - 标签：`v1.1.218`（轻量 tag，打在版本提交上）
-- 推送：`main_sunnchao` 分支与 `v1.1.218` tag 推送至 `origin`
-- 工作流监测：见推送后 `gh run list` / `gh run watch` 结果记录。
+- 推送：`main_sunnchao` 分支与 `v1.1.218` tag（`d255e26b5`）推送至 `origin`
+- 工作流监测（tag 触发）：
+  - `Release (Linux, macOS, Windows)` — run `50500147685`：一次性全部成功（Linux / macOS / Windows 三个平台构建与发布均成功，`v1.1.218` Release 已发布，包含 Linux amd64/arm64、macOS、Windows 可执行文件及对应 checksums 与 `THIRD-PARTY-LICENSES.md`）。
+  - `Publish Docker image (Multi Registries, native amd64+arm64)` — run `50500147634`：一次性全部成功（amd64/arm64 镜像构建推送与多架构 manifest 均成功）。
+  - `Build Electron App` — run `50500147584`：一次性全部成功（Windows 构建与 release 均成功）。
