@@ -1,3 +1,10 @@
+const DEFAULT_TARGET_URL = 'https://openai-replay.wochirou.com';
+
+const normalizeTargetBase = (base) => {
+  // Avoid accidental double slashes when concatenating.
+  return String(base || '').replace(/\/+$/, '');
+};
+
 /**
  * 通用的API代理处理函数
  * @param {Object} context - Cloudflare Functions上下文对象
@@ -10,7 +17,7 @@
  */
 export async function createProxyHandler(context, options = {}) {
   const {
-    targetUrl = context.env.TARGET_URL || 'https://openai-replay.wochirou.com',
+    targetUrl = context?.env?.TARGET_URL || DEFAULT_TARGET_URL,
     headers: extraHeaders = {},
     transformRequest,
     transformResponse
@@ -25,11 +32,6 @@ export async function createProxyHandler(context, options = {}) {
   const shouldIncludeBody = (method) => {
     const m = (method || '').toUpperCase();
     return m !== 'GET' && m !== 'HEAD';
-  };
-
-  const normalizeTargetBase = (base) => {
-    // Avoid accidental double slashes when concatenating.
-    return String(base || '').replace(/\/+$/, '');
   };
 
   const createProxyResponseHeaders = (headers, removeDecodedBodyMetadata = false) => {
@@ -217,4 +219,30 @@ export async function createProxyHandler(context, options = {}) {
  */
 export async function handleProxyRequest(context) {
   return createProxyHandler(context);
+}
+
+/**
+ * 拦截已停用代理的 API 路由，提示客户端改为直连 TARGET_URL
+ * @param {Object} context - Cloudflare Functions上下文对象
+ * @returns {Response} 403 OpenAI 兼容 JSON 错误响应
+ */
+export function handleApiEndpointDisabled(context) {
+  const targetUrl = normalizeTargetBase(context?.env?.TARGET_URL || DEFAULT_TARGET_URL);
+
+  return new Response(
+    JSON.stringify({
+      error: {
+        message: `请把 API 地址修改为：${targetUrl}`,
+        type: 'invalid_request_error',
+        code: 'api_endpoint_moved'
+      }
+    }),
+    {
+      status: 403,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store'
+      }
+    }
+  );
 }
