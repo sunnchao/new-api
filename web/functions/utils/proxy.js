@@ -1,8 +1,31 @@
 const DEFAULT_TARGET_URL = 'https://openai-replay.wochirou.com';
+const MAX_BUFFERED_BODY_BYTES = 1024 * 1024; // 1 MiB
 
 const normalizeTargetBase = (base) => {
   // Avoid accidental double slashes when concatenating.
   return String(base || '').replace(/\/+$/, '');
+};
+
+const isWebSocketUpgrade = (request) => {
+  return request.headers.get('upgrade')?.trim().toLowerCase() === 'websocket';
+};
+
+const isReadableStreamBody = (body) => {
+  return Boolean(body && typeof body.getReader === 'function');
+};
+
+const shouldBufferRequestBody = (request) => {
+  const contentType = (request.headers.get('content-type') || '').toLowerCase();
+  if (contentType.includes('multipart/form-data')) {
+    return false;
+  }
+
+  const rawLength = request.headers.get('content-length')?.trim();
+  if (!rawLength || !/^\d+$/.test(rawLength)) {
+    return false;
+  }
+
+  return Number(rawLength) <= MAX_BUFFERED_BODY_BYTES;
 };
 
 /**
@@ -34,7 +57,10 @@ export async function createProxyHandler(context, options = {}) {
     return m !== 'GET' && m !== 'HEAD';
   };
 
-  const createProxyResponseHeaders = (headers, removeDecodedBodyMetadata = false) => {
+  const createProxyResponseHeaders = (
+    headers,
+    { removeDecodedBodyMetadata = false, preserveUpgradeHeaders = false } = {}
+  ) => {
     const proxyHeaders = new Headers(headers);
 
     if (removeDecodedBodyMetadata) {
@@ -46,15 +72,18 @@ export async function createProxyHandler(context, options = {}) {
     }
 
     // Hop-by-hop headers describe a single transport connection and should not
-    // be replayed by an application-level proxy.
-    proxyHeaders.delete('connection');
+    // be replayed by an application-level proxy, except Connection/Upgrade on
+    // a 101 WebSocket upgrade response.
+    if (!preserveUpgradeHeaders) {
+      proxyHeaders.delete('connection');
+      proxyHeaders.delete('upgrade');
+    }
     proxyHeaders.delete('keep-alive');
     proxyHeaders.delete('proxy-authenticate');
     proxyHeaders.delete('proxy-authorization');
     proxyHeaders.delete('te');
     proxyHeaders.delete('trailer');
     proxyHeaders.delete('transfer-encoding');
-    proxyHeaders.delete('upgrade');
 
     return proxyHeaders;
   };
@@ -75,12 +104,19 @@ export async function createProxyHandler(context, options = {}) {
 
     // We handle redirects manually so we can replay buffered bodies safely.
     while (true) {
-      const response = await fetch(currentUrl, {
+      const fetchInit = {
         ...requestInit,
         method,
         body,
         redirect: 'manual'
-      });
+      };
+      if (isReadableStreamBody(body)) {
+        fetchInit.duplex = 'half';
+      } else {
+        delete fetchInit.duplex;
+      }
+
+      const response = await fetch(currentUrl, fetchInit);
 
       if (!isRedirectStatus(response.status)) {
         return response;
@@ -103,6 +139,16 @@ export async function createProxyHandler(context, options = {}) {
         return response;
       }
 
+      const shouldDowngradeToGet =
+        response.status === 303 ||
+        ((response.status === 301 || response.status === 302) &&
+          String(method).toUpperCase() === 'POST');
+      // A streamed body cannot be replayed once sent; return the redirect
+      // response instead of retrying with an already-consumed stream.
+      if (!shouldDowngradeToGet && isReadableStreamBody(body)) {
+        return response;
+      }
+
       if (context.env.NODE_ENV !== 'production') {
         console.log('Upstream redirect:', response.status, '->', nextUrl);
       }
@@ -115,7 +161,7 @@ export async function createProxyHandler(context, options = {}) {
       }
 
       // Mirror fetch redirect behavior for 303 (and common 301/302 POST downgrade).
-      if (response.status === 303 || ((response.status === 301 || response.status === 302) && String(method).toUpperCase() === 'POST')) {
+      if (shouldDowngradeToGet) {
         method = 'GET';
         body = undefined;
       }
@@ -127,8 +173,12 @@ export async function createProxyHandler(context, options = {}) {
 
   // 获取原始请求的信息
   const { request } = context;
-  // 在读取/缓冲 body 之前 clone，避免自定义 transform 里需要读取请求体时失败。
-  const requestForTransforms = request.clone();
+  const isWebSocketRequest = isWebSocketUpgrade(request);
+  // 仅在存在自定义 transform 钩子时才 clone，避免无条件 tee/缓冲流式请求体。
+  const hasTransformHooks =
+    (transformRequest && typeof transformRequest === 'function') ||
+    (transformResponse && typeof transformResponse === 'function');
+  const requestForTransforms = hasTransformHooks ? request.clone() : null;
   const url = new URL(request.url);
 
   // 创建新的请求URL，包括查询字符串
@@ -145,7 +195,7 @@ export async function createProxyHandler(context, options = {}) {
   // 这些头部在代理请求里通常无意义/不可设置，避免潜在异常。
   newHeaders.delete('host');
   newHeaders.delete('content-length');
-  if (usesDecodedBodyRuntime) {
+  if (usesDecodedBodyRuntime && !isWebSocketRequest) {
     newHeaders.delete('accept-encoding');
   }
 
@@ -160,17 +210,19 @@ export async function createProxyHandler(context, options = {}) {
     newHeaders.set('Cookie', cookies);
   }
 
-  // 创建新的请求对象
-  let bufferedBody;
-  if (shouldIncludeBody(request.method) && request.body) {
-    // Cloudflare Workers 的 Request.body 是 stream（一次性），遇到 307/308 等重定向时需要可重放的 body。
-    bufferedBody = await request.arrayBuffer();
+  // 仅对已知体积较小且非 multipart 的请求缓冲 body 以支持 307/308 重放；
+  // 其余请求直接透传 ReadableStream，避免全量内存缓冲。
+  let requestBody;
+  if (!isWebSocketRequest && shouldIncludeBody(request.method) && request.body) {
+    requestBody = shouldBufferRequestBody(request)
+      ? await request.arrayBuffer()
+      : request.body;
   }
 
   let newRequestInit = {
     method: request.method,
     headers: newHeaders,
-    body: bufferedBody,
+    body: requestBody,
     redirect: 'manual'
   };
 
@@ -188,11 +240,28 @@ export async function createProxyHandler(context, options = {}) {
       return await transformResponse(response, requestForTransforms, context);
     }
 
+    if (response.status === 101) {
+      if (response.webSocket) {
+        return new Response(null, {
+          status: 101,
+          statusText: response.statusText,
+          headers: createProxyResponseHeaders(response.headers, {
+            removeDecodedBodyMetadata: false,
+            preserveUpgradeHeaders: true
+          }),
+          webSocket: response.webSocket
+        });
+      }
+      return response;
+    }
+
     // 返回标准代理响应
     return new Response(response.body, {
       status: response.status,
       statusText: response.statusText,
-      headers: createProxyResponseHeaders(response.headers, usesDecodedBodyRuntime)
+      headers: createProxyResponseHeaders(response.headers, {
+        removeDecodedBodyMetadata: usesDecodedBodyRuntime
+      })
     });
   } catch (error) {
     // 错误处理
@@ -219,30 +288,4 @@ export async function createProxyHandler(context, options = {}) {
  */
 export async function handleProxyRequest(context) {
   return createProxyHandler(context);
-}
-
-/**
- * 拦截已停用代理的 API 路由，提示客户端改为直连 TARGET_URL
- * @param {Object} context - Cloudflare Functions上下文对象
- * @returns {Response} 403 OpenAI 兼容 JSON 错误响应
- */
-export function handleApiEndpointDisabled(context) {
-  const targetUrl = normalizeTargetBase(context?.env?.TARGET_URL || DEFAULT_TARGET_URL);
-
-  return new Response(
-    JSON.stringify({
-      error: {
-        message: `Please update the API base URL to: ${targetUrl} / 请把 API 地址修改为：${targetUrl}`,
-        type: 'invalid_request_error',
-        code: 'api_endpoint_moved'
-      }
-    }),
-    {
-      status: 403,
-      headers: {
-        'Content-Type': 'application/json; charset=utf-8',
-        'Cache-Control': 'no-store'
-      }
-    }
-  );
 }
