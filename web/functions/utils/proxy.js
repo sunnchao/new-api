@@ -232,7 +232,7 @@ export function handleApiEndpointDisabled(context) {
   return new Response(
     JSON.stringify({
       error: {
-        message: `请把 API 地址修改为：${targetUrl}`,
+        message: `Please update the API base URL to: ${targetUrl} / 请把 API 地址修改为：${targetUrl}`,
         type: 'invalid_request_error',
         code: 'api_endpoint_moved'
       }
