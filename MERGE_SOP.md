@@ -382,5 +382,8 @@
 
 - 版本：`v1.1.219`（在合并记录提交之后通过 `chore(release): bump version to v1.1.219` 更新 `VERSION`）
 - 标签：`v1.1.219`（轻量 tag，打在版本提交上）
-- 推送：`main_sunnchao` 分支与 `v1.1.219` tag 推送至 `origin`
-- 工作流监测：见推送后 `gh run list` / `gh run watch` 结果记录。
+- 推送：`main_sunnchao` 分支与 `v1.1.219` tag（`606b3f9be`）推送至 `origin`
+- 工作流监测（tag 触发）：
+  - `Release (Linux, macOS, Windows)` — run `51609018898`：部分成功。`Linux Release`（4m57s，含 amd64 无 AVX Westmere 启动校验、arm64、checksums 与 `THIRD-PARTY-LICENSES.md`）与 `Windows Release`（4m45s，含 `.exe` 与 checksums）均一次性成功并已发布至 `v1.1.219` Release；`macOS Release` 首次（job `159516321829`）与 `gh run rerun 51609018898 -R sunnchao/new-api --failed` 重跑（job `159525248474`）均因 GitHub 托管 macOS arm64 runner 容量不足未分配到机器（`steps: 0`，15 分钟后 `cancelled`，报错 `The job was not acquired by Runner of type hosted even after multiple attempts`），待 GitHub runner 容量恢复后可再次执行 `gh run rerun 51609018898 -R sunnchao/new-api --failed` 补齐 macOS 产物。
+  - `Publish Docker image (Multi Registries, native amd64+arm64)` — run `51609018842`：一次性全部成功（arm64 4m16s、amd64 5m40s 镜像构建推送与 Docker Hub / GHCR 多架构 manifest 均成功）。
+  - `Build Electron App` — run `51609018835`：一次性全部成功（Windows 构建 8m15s 与 release 均成功）。
