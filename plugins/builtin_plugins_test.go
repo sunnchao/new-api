@@ -192,14 +192,12 @@ func TestBuiltInTaskPluginResponsesAndUsageContracts(t *testing.T) {
 			}
 			require.True(t, foundResponses, "openai_responses claim must be present")
 			assert.Equal(t, []string{"stream", "sync", "background"}, responsesClaim.Supports)
-			// A claim narrowed to a subset of meta.models leaves the other
-			// models (xAI's image models) to their own protocol.
-			responsesModels := plugin.Meta.Models
-			if len(responsesClaim.Models) > 0 {
-				responsesModels = responsesClaim.Models
-			}
-			for _, model := range responsesModels {
+			for _, model := range plugin.Meta.Models {
 				binding, claimed := registry.Generation().LookupEndpoint("POST", "/v1/responses", model)
+				if len(responsesClaim.Models) != 0 && !slices.Contains(responsesClaim.Models, model) {
+					assert.False(t, claimed, model)
+					continue
+				}
 				require.True(t, claimed, model)
 				assert.Same(t, plugin, binding.Plugin)
 			}

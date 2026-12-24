@@ -212,6 +212,10 @@ export function ApiKeysMutateDrawer({
       })),
     [groupsData, t]
   )
+  const groupSelectOptions = useMemo<ApiKeyGroupOption[]>(
+    () => [{ value: '', label: t('Follow user group') }, ...groups],
+    [groups, t]
+  )
   const backendHasAuto = groups.some((g) => g.value === 'auto')
   const availableAutoGroupNames = useMemo(
     () => groups.filter((group) => group.value !== 'auto').map((g) => g.value),
@@ -516,7 +520,7 @@ export function ApiKeysMutateDrawer({
                     <FormLabel>{t('Group')}</FormLabel>
                     <FormControl>
                       <ApiKeyGroupCombobox
-                        options={groups}
+                        options={groupSelectOptions}
                         value={field.value}
                         onValueChange={(group) => {
                           field.onChange(group)

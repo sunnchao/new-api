@@ -196,6 +196,69 @@ func TestNewBillingSessionWalletOnlyReportsSingleWalletFailure(t *testing.T) {
 	assert.Equal(t, "Not enough quota to pre-consume for this request: ¥0.015228 remaining, ¥0.079993 required", apiErr.Error())
 }
 
+func TestBillingSessionRequestSubscriptionSettlesTokenOnly(t *testing.T) {
+	testCases := []struct {
+		name        string
+		preConsume  int
+		actualQuota int
+		wantRemain  int
+		wantUsed    int
+	}{
+		{
+			name:        "positive delta charges token without changing subscription",
+			preConsume:  200,
+			actualQuota: 350,
+			wantRemain:  650,
+			wantUsed:    350,
+		},
+		{
+			name:        "negative delta refunds token without changing subscription",
+			preConsume:  200,
+			actualQuota: 80,
+			wantRemain:  920,
+			wantUsed:    80,
+		},
+	}
+
+	for i, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			truncate(t)
+			userID := 110 + i
+			planID := 210 + i
+			subID := 310 + i
+			tokenID := 410 + i
+			tokenKey := "req-sub-token-" + tc.name
+
+			seedUser(t, userID, 0)
+			seedToken(t, tokenID, userID, tokenKey, 1000)
+			seedSubscriptionPlan(t, planID, model.SubscriptionBillingModeRequest)
+			seedActiveSubscriptionWithMode(t, subID, userID, planID, model.SubscriptionBillingModeRequest, 10, 0)
+
+			info := newBillingTestRelayInfo(userID, "subscription_only")
+			info.IsPlayground = false
+			info.TokenId = tokenID
+			info.TokenKey = tokenKey
+			info.TokenUnlimited = false
+
+			session, apiErr := NewBillingSession(newBillingTestContext(t), info, tc.preConsume)
+			require.Nil(t, apiErr)
+			require.NotNil(t, session)
+
+			require.NoError(t, session.Settle(tc.actualQuota))
+
+			var sub model.UserSubscription
+			require.NoError(t, model.DB.First(&sub, subID).Error)
+			assert.Equal(t, int64(1), sub.AmountUsed)
+			assert.Equal(t, int64(0), info.SubscriptionPostDelta)
+
+			var token model.Token
+			require.NoError(t, model.DB.First(&token, tokenID).Error)
+			assert.Equal(t, tc.wantRemain, token.RemainQuota)
+			assert.Equal(t, tc.wantUsed, token.UsedQuota)
+		})
+	}
+}
+
 func useCNYQuotaDisplay(t *testing.T) {
 	t.Helper()
 	originalDisplayType := operation_setting.GetGeneralSetting().QuotaDisplayType
