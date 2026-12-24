@@ -272,3 +272,115 @@
   - `Release (Linux, macOS, Windows)` — run `50500147685`：一次性全部成功（Linux / macOS / Windows 三个平台构建与发布均成功，`v1.1.218` Release 已发布，包含 Linux amd64/arm64、macOS、Windows 可执行文件及对应 checksums 与 `THIRD-PARTY-LICENSES.md`）。
   - `Publish Docker image (Multi Registries, native amd64+arm64)` — run `50500147634`：一次性全部成功（amd64/arm64 镜像构建推送与多架构 manifest 均成功）。
   - `Build Electron App` — run `50500147584`：一次性全部成功（Windows 构建与 release 均成功）。
+
+### 2026-12-24 — 合并 upstream/main 到 main_sunnchao（版本 v1.1.219）
+
+#### 基本轨迹
+
+- 合并提交：`72d3302a4` — `Merge upstream/main into main_sunnchao`
+- 合并前本地 HEAD：`43195f3ff`（`feat: 新增多个代理路由并统一使用代理处理逻辑`）
+- 上游 HEAD：`d59561fd6`（`fix(billing): settle failed generations using upstream usage`）
+- merge-base：`bd900c868`
+- 上一次上游同步：`1b11531f4`（将 `bd900c868` 合入本地 `192755023`）
+- 合并前本地独有提交（自上次同步以来）：
+  - `d75163613` `docs: record v1.1.218 upstream merge in merge SOP`
+  - `d255e26b5` `chore(release): bump version to v1.1.218`
+  - `f065149cf` `docs: record v1.1.218 workflow results in merge SOP`
+  - `af3609ab2` `feat: 添加停用API端点的处理逻辑并更新代理配置`
+  - `a49794932` `docs: 更新 API 禁用提示信息为中英双语`
+  - `43195f3ff` `feat: 新增多个代理路由并统一使用代理处理逻辑`
+- 上游新增提交：36 个，涉及 216 个文件，`+10984 / -2305`
+- 合并提交相对本地第一父提交：215 个文件，`+11052 / -2343`
+
+#### 上游提交清单（`bd900c868..d59561fd6`）
+
+- `712452ffe` fix(relay): accept RFC 4648 base64 variants and return 400 for invalid media input
+- `a301bc17d` feat(plugins): support Alibaba speech transcription and per-field duration limits
+- `74c0c729f` chore(plugins): bump Vidu to 1.2.1 and cover watermark handling
+- `820c4e6bc` ci: verify plugin marketplace sync before publishing releases
+- `caedc72f9` fix(billing): 保证订阅退款事务原子性，避免重复退款及 SQLite 写锁超时 (#8713)
+- `0fb8bc033` fix(release): 修复 Linux amd64 发布包在无 AVX 的 CPU 上启动崩溃 (#8732)
+- `ecb04deef` fix(billing): 防止结算时钱包或订阅已扣款但令牌未更新 (#8733)
+- `e1f6cc414` fix(channel): create missing group maps when rebuilding the channel cache (#8675)
+- `7ff301fbe` fix(auth): 绑定与登录共用一次性验证码校验 (#8734)
+- `81ccb574d` fix(billing): 按 Gemini 原生响应中的成品图数量结算 (#8736)
+- `69b6fd004` fix(channel): 按管理权限返回渠道配置，隐藏短密钥 (#8735)
+- `fe1d2e19c` fix(gemini): preserve reserved image charges on client disconnect (#8759)
+- `eacc5ef50` fix(billing): apply the configured per-request price to audio usage (#8760)
+- `cfa2d8fc3` fix(topup): unify credited quota calculation and stop scaling Creem amount (#8513)
+- `48b80d5d8` fix(gemini): normalize inline Base64 before forwarding non-pass-through requests
+- `850ada42c` fix(billing): reject wallet reservations based on stale Redis balances (#8761)
+- `8ee27c64a` feat(plugins): normalize inline media and gate Base64 reads by instance
+- `8f7a9d3f3` fix(accounting): drain pending batch updates before shutdown (#7658)
+- `ad1988f70` fix(stripe): retry failed payment fulfillment without duplicate credits (#8766)
+- `9e6e9e77e` feat(claude): support opus 5.6 and sonnet 5.6 thinking capabilities (#8727)
+- `96fbc6bb1` feat(plugins): share model matching and support re: in request plugin scopes
+- `7a6baa0cb` fix(users): prevent the subscription table from shrinking in the drawer (#8768)
+- `1e4ca0b24` test: derive expired auth flow fixture from cleanup retention constant (#6767)
+- `159636f1d` fix(plugin): send sampleCount instead of numberOfVideos in google veo requests (#7311)
+- `e45011db1` feat: allow reverting token group back to follow user group (#7449)
+- `73d610e31` fix(topup): preserve exact token credits across checkout and manual fulfillment (#8765)
+- `ba83a025c` fix(stripe): align Checkout charges with discounts and token quantities (#8767)
+- `eeed74f5f` fix(compose): allow three minutes for graceful shutdown
+- `e608ed091` fix(pancake): retry paid webhooks when order lookup fails (#8775)
+- `97eef98d8` fix(billing): honor OpenAI Responses tool_usage web search counts (#8511)
+- `b373c5fee` fix(billing): settle Imagen and Jimeng charges by delivered images (#8774)
+- `bce0802e6` refactor(billing): share Responses web search accounting across JSON and SSE (#8783)
+- `11976406b` fix(topup): align payment quotes and order amounts across providers (#8784)
+- `3ed5604e3` fix(accounting): isolate failed batch writes and drain pending charges on shutdown (#8782)
+- `bd43861af` feat(channel): add OpenCode provider (#8751)
+- `d59561fd6` fix(billing): settle failed generations using upstream usage
+
+#### 冲突文件与解决方案
+
+| 文件 | 解决方案 |
+| --- | --- |
+| `.github/workflows/docker-build.yml` | 保留本地多仓库（Docker Hub + GHCR）原生 amd64/arm64 构建发布流程；不引入上游 `plugin-sync`、`calciumion/new-api` 与 `cosign` 步骤（因本地含 `sunburst`、`xai` 图片扩展与 `pluginkit/v1.*` `billing` 扩展，与官方插件市场逐字节校验必失败）。 |
+| `common/utils.go` | 同时保留上游 `context` 导入及 `WaitForShutdown` 辅助函数，与本地 `regexp` 导入、错误清理正则变量及 `MessageWithRequestId`（外包 `PublicErrorText`）。 |
+| `controller/topup_waffo_pancake.go` | 保留 `errors` 与 `operation_setting` 导入；采用上游 `checkedTopUpQuantity`、`quantity.payMoney`、`quantity.pendingOrder`、`formatWaffoPancakeAmount` 与 `handleWaffoPancakeOrderCompleted`（含查询失败返回 503 重试）；保留本地 USD 换算辅助函数及 `CreateWaffoPancakeSubscriptionProduct`、`RequestWaffoPancakePay` 的 USD 金额转换，并在 `CompleteSubscriptionOrder` 调用中保留第 5 参数 `c.ClientIP()`。 |
+| `logger/logger.go` | 采用上游 `sync/atomic`、`logCount atomic.Uint64`、移除 `setupLogWorking` 及原子轮转触发；保留本地按小时轮转变量、`startHourlyRotation()` 与 `rotateLogFile()`。 |
+| `model/subscription.go` | 采用上游 `PostConsumeSubscriptionQuota` 与 `postConsumeUserSubscriptionDeltaTx`（含 `lockForUpdate` 原子退款事务），并在其中保留本地小时/日/周/月 4 项限额计数器更新（`max(..., 0)`）；保留本地 `AdminUserSubscriptionOverview` 与 `AdminListAllUserSubscriptions`、`SettleSubscriptionQuota` 的 4 项限额更新及 `CompleteSubscriptionOrder` 第 5 参数 `clientIP` / 续费分支。 |
+| `model/topup.go` | 采用上游 `CreditQuota` / `FractionalUnits` / `CheckoutMoney` 字段、`creditedQuota()`、`PaymentAmount()`、`FindTopUpByTradeNo()` 与 Stripe `Recharge` 幂等逻辑；保留 `PaymentProvider` 列宽 `varchar(150)`；在 6 处充值完成路径保留 `GrantTopupCampaignBonus`（其中 Stripe 置于 `if quota == 0 { return nil }` 之后防止重试重复发奖，`ManualCompleteTopUp` 保持 `topUp` 在事务外声明），并在 `RechargeWaffoPancake` 保留 4 参数 `RecordLog`。 |
+| `pluginkit/v1.schema.json` | 合并上游 `media-read@1`、更新后的 `scope` 描述、`maxSeconds` 与 `allOf` 规则、`media.normalize`、`media.reencode.force` 与本地顶层 `billing` 字段定义。 |
+| `service/billing_session.go` | 采用上游重构后的原子 `Settle`（`settlementDelta`、`commitErr`、`RealtimeCommitUnknown`、`GetPreConsumedQuota()`、`s.funding.Settle(delta, settlementToken(s.relayInfo))`，移除非原子独立令牌扣减）；保留本地按次订阅不累加 `SubscriptionPostDelta` 的守卫条件。 |
+| `service/funding_source.go` | 将 `SubscriptionFunding.Settle` 签名对齐为 `Settle(delta int, token *model.SettlementToken) error`；保留本地 `usingGroup`、`BillingMode` 等字段及 6 参数 `PreConsumeUserSubscription`；按次订阅结算时保持订阅不调差额并调用 `model.SettleTokenQuota(delta, token)` 结算 API 令牌差额。 |
+| `service/quota.go` | `PreWssConsumeQuota` 保留上游 `GetBillingModelName()` 与 `PriceData.ModelRatio` 优先取值，并保留本地 `completionRatio`、`ContextKeyBackupAutoGroup` 与 `QuotaInfo.CompletionRatio`；`PostWssConsumeQuota` 清理合并产生的重复变量声明，采用上游 `GetAudioRatio(modelName)` 并同时传入 `ModelPrice` 与 `CompletionRatio`；`PostAudioConsumeQuota` 同时传入 `ModelPrice` 与 `CompletionRatio`。 |
+
+#### 合并后适配与复核说明
+
+- `model/quota_settlement.go`：新增 `SettleTokenQuota(delta int, token *SettlementToken) error`，供按次订阅（预扣时已记 1 次订阅消耗）在结算阶段仅原子结算非 Playground API 令牌差额。
+- `controller/topup_waffo_pancake_test.go`：更新本地 `TestWaffoPancakeCNYTopUp_ConvertsFeeAdjustedDisplayAmountToUSD` 以适配上游移除 `getWaffoPancakePayMoney` 及 `formatWaffoPancakeAmount` 双返回值签名。
+- `.github/workflows/release.yml` 与 `.github/workflows/electron-build.yml`：移除 `plugin-sync` job 及对应 `needs: plugin-sync`，保留 `release.yml` 中上游 Linux amd64 无 AVX 启动修复（`CGO_ENABLED=0`、`GOAMD64=v1`、`qemu-x86_64 -cpu Westmere` 验证）。
+- `plugins/builtin_plugins_test.go`：移除冗余的本地 `responsesModels` 预过滤，直接遍历 `plugin.Meta.Models` 以完整执行上游对未声明模型的 `assert.False(t, claimed, model)` 校验。
+- `service/billing_session_test.go`：新增 `TestBillingSessionRequestSubscriptionSettlesTokenOnly`，覆盖按次订阅下正/负结算差额保持订阅已用数为 `1`、`SubscriptionPostDelta == 0`，同时正确更新令牌 `RemainQuota` 与 `UsedQuota`。
+- `web/src/features/keys/components/api-keys-mutate-drawer.tsx`：修复上游 `e45011db1` 与本地 `DEFAULT_GROUP = 'default'` 的语义冲突，将 `Follow user group` 选项值设为 `''`（并移除该文件未使用的 `DEFAULT_GROUP` 导入），保留新建密钥默认分组 `'default'` 的本地行为。
+- `web/src/features/channels/components/channels-columns.tsx`：移除本次合并触及文件中既有的重复 `import { toIntlLocale } from '@/i18n/languages'`。
+- 其余自动合并重叠文件（如 `common/init.go`、`controller/topup_stripe.go`、`main.go`、`pluginkit/meta.go`、`pluginkit/v1.d.ts`、`setting/billing_setting/builtin_billing.go`、`setting/billing_setting/tiered_billing.go`、`service/text_quota_test.go`、`web/src/i18n/static-keys.ts`、`web/src/i18n/locales/*.json`）均已复核无冲突或语义回退。
+- 全量变更清单可用 `git diff --name-status 43195f3ff 72d3302a4` 追溯。
+
+#### 验证结果
+
+- `gofmt` 与 `git diff --check`：通过；全仓无冲突标记、无未跟踪临时文件。
+- 独立模块：`pluginkit` 与 `relaykit` 的 `GOWORK=off go build ./... && GOWORK=off go test ./... -count=1` 全部通过（`pluginkit` `4.587s`，`relaykit` 全部子包通过）。
+- 根模块编译：`go build ./... && go test ./... -run '^$' -count=1` 全部通过。
+- 定向 Go 测试（均在 SQLite 测试库下运行；本次未对真实 MySQL / PostgreSQL 实例执行联调）：
+  - `go test ./common ./logger ./plugins ./setting/billing_setting -count=1`：通过（`common` `1.483s`、`plugins` `1.522s`、`setting/billing_setting` `0.871s`）。
+  - `go test ./model -run 'Test.*TopUp|Test.*Subscription|Test.*Reserve|Test.*Settlement|Test.*PaymentMethod|Test.*Checkin|Test.*Campaign|Test.*ChannelCache' -count=1`：通过（`1.087s`）。
+  - `go test ./service -run 'Test.*Billing|Test.*Quota|Test.*Subscription|Test.*Task|Test.*Waffo|Test.*Responses|Test.*WaitBillingRefunds' -count=1`：通过（`1.939s`）。
+  - `go test ./controller -run 'Test.*Waffo|Test.*Pancake|Test.*Stripe|Test.*TopUp|Test.*Payment|Test.*Channel|Test.*Relay|Test.*TaskPlugin' -count=1`：通过（`9.698s`）。
+- 前端校验：
+  - 7 个 `web/src/i18n/locales/*.json` 均解析通过（各 7854 个翻译键）。
+  - `cd web && bunx oxlint src/features/channels/components/channels-columns.tsx src/features/wallet/index.tsx src/features/wallet/types.ts src/features/pricing/types.ts src/i18n/static-keys.ts`：0 errors、2 warnings（`wallet/index.tsx` 既有注释掉的 `SubscriptionPlansCard` 与 `handleSubscriptionAvailabilityChange`）。
+  - `cd web && bunx vitest run src/features/wallet src/features/keys/components/__tests__/api-keys-mutate-drawer.test.tsx src/features/request-processing`：7 个测试文件、48 个用例全部通过。
+  - `cd web && DISABLE_ESLINT_PLUGIN='true' bun run build`：构建通过（`7.47s`）。
+- 已知基线（未由本次合并引入，本次未改动）：
+  - `web/src/features/keys/components/api-keys-columns.tsx`：`ApiKeyTimestampCell` 重复导入（`HEAD` 既有，导致 `api-key-listing.test.tsx` 转换失败）。
+  - `web/src/features/keys/components/__tests__/api-key-group-route-cell.test.tsx`：使用 `node:test` 且缺少 `happy-dom`（`HEAD` 既有）。
+  - `web/src/features/keys/components/api-keys-mutate-drawer.tsx`：`form.watch('group')` 的 `react(incompatible-library)` 与 `key={`${group}-${index}`}` 的 `react(no-array-index-key)`（均为 `HEAD` 既有）。
+
+#### 发布与工作流
+
+- 版本：`v1.1.219`（在合并记录提交之后通过 `chore(release): bump version to v1.1.219` 更新 `VERSION`）
+- 标签：`v1.1.219`（轻量 tag，打在版本提交上）
+- 推送：`main_sunnchao` 分支与 `v1.1.219` tag 推送至 `origin`
+- 工作流监测：见推送后 `gh run list` / `gh run watch` 结果记录。
