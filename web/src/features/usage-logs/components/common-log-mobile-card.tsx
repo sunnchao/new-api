@@ -27,12 +27,21 @@ import { GroupBadge } from '@/components/group-badge'
 import { StatusBadge, type StatusVariant } from '@/components/status-badge'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
+import { toIntlLocale } from '@/i18n/languages'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import dayjs from '@/lib/dayjs'
 import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
 import type { UsageLog } from '../data/schema'
-import { formatModelName, logTokenName, parseLogOther } from '../lib/format'
+import {
+  formatLogCacheHitRate,
+  formatModelName,
+  getLogCacheHitRate,
+  getLogCacheWriteTokens,
+  logTokenName,
+  parseLogOther,
+} from '../lib/format'
 import {
   getLogTypeConfig,
   isDisplayableLogType,
@@ -47,6 +56,7 @@ type FieldName =
   | 'cost'
   | 'user'
   | 'channel'
+  | 'request_ip'
   | 'token'
   | 'group'
   | 'time'
@@ -61,8 +71,10 @@ type LogField = {
 export function CommonLogMobileCard<TData>(props: {
   log: UsageLog
   cells: Map<string, Cell<TData, unknown>>
+  isAdmin?: boolean
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const context = useUsageLogsContext()
   const [selectedField, setSelectedField] = useState<FieldName | null>(null)
   const log = props.log
@@ -104,6 +116,12 @@ export function CommonLogMobileCard<TData>(props: {
       visible: displayable && props.cells.has('channel'),
       sensitive: true,
     },
+    request_ip: {
+      label: t('request_ip'),
+      value: log.request_ip,
+      visible: props.cells.has('request_ip') && !!log.request_ip,
+      sensitive: true,
+    },
     token: {
       label: t('Token'),
       value: logTokenName(log, t),
@@ -122,24 +140,30 @@ export function CommonLogMobileCard<TData>(props: {
     selected?.visible && (!selected.sensitive || context.sensitiveVisible)
       ? selected
       : undefined
-  const metadata: FieldName[] = ['user', 'channel', 'token', 'group']
+  const metadata: FieldName[] = [
+    'user',
+    'channel',
+    'request_ip',
+    'token',
+    'group',
+  ]
   const visibleMetadata = metadata.filter((id) => fields[id].visible)
   const costCell = props.cells.get('quota')
   const contentCell = props.cells.get('content')
   const channelCell = props.cells.get('channel')
   const cacheRead = other?.cache_tokens || 0
-  const cacheWrite =
-    (other?.cache_creation_tokens_5m || 0) +
-      (other?.cache_creation_tokens_1h || 0) ||
-    other?.cache_creation_tokens ||
-    0
+  const cacheWrite = getLogCacheWriteTokens(other)
+  const cacheHitRate = props.isAdmin ? getLogCacheHitRate(log, other) : null
+  const formattedCacheHitRate =
+    cacheHitRate !== null ? formatLogCacheHitRate(cacheHitRate, locale) : null
   const showTokens =
     displayable &&
     props.cells.has('prompt_tokens') &&
     (log.prompt_tokens > 0 ||
       log.completion_tokens > 0 ||
       cacheRead > 0 ||
-      cacheWrite > 0)
+      cacheWrite > 0 ||
+      formattedCacheHitRate !== null)
 
   return (
     <div className='min-w-0 space-y-2.5 text-sm leading-5'>
@@ -310,6 +334,21 @@ export function CommonLogMobileCard<TData>(props: {
           {cacheWrite > 0 && (
             <span>
               {t('Cache')} ↑ {cacheWrite.toLocaleString()}
+            </span>
+          )}
+          {formattedCacheHitRate !== null && (
+            <span data-slot='cache-hit-rate'>
+              {t('Cache Rate')}{' '}
+              <span
+                className={cn(
+                  'font-mono tabular-nums',
+                  cacheHitRate !== null && cacheHitRate > 0
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-foreground'
+                )}
+              >
+                {formattedCacheHitRate}
+              </span>
             </span>
           )}
         </div>

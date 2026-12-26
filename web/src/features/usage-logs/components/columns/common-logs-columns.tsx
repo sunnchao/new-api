@@ -47,6 +47,7 @@ import {
 import { pluginUsageSchema } from '@/features/pricing/lib/plugin-pricing'
 import { taskUsageUnitLabel } from '@/features/pricing/lib/task-price-display'
 import type { BillingUsageSchema } from '@/features/pricing/types'
+import { toIntlLocale } from '@/i18n/languages'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
@@ -56,8 +57,11 @@ import { useSystemConfigStore } from '@/stores/system-config-store'
 import { LOG_TYPE_ALL_VALUE } from '../../constants'
 import type { UsageLog } from '../../data/schema'
 import {
+  formatLogCacheHitRate,
   formatModelName,
   getFirstResponseTimeColor,
+  getLogCacheHitRate,
+  getLogCacheWriteTokens,
   getResponseTimeColor,
   getMatchedFixedRequestRule,
   decodeBillingExprB64,
@@ -362,7 +366,8 @@ export function useCommonLogsColumns(
   isRoot: boolean,
   showBillingSource = false
 ): ColumnDef<UsageLog>[] {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const currency = useSystemConfigStore((state) => state.config.currency)
   return useMemo(() => {
     const columns: ColumnDef<UsageLog>[] = [
@@ -619,6 +624,39 @@ export function useCommonLogsColumns(
               </button>
             )
           },
+        },
+        {
+          id: 'request_ip',
+          header: t('request_ip'),
+          accessorFn: (row) => row.request_ip,
+          cell: function RequestIpCell({ row }) {
+            const { sensitiveVisible } = useUsageLogsContext()
+            const log = row.original
+
+            if (!log.request_ip) return null
+
+            return (
+              <div className='flex max-w-[150px] flex-col gap-0.5'>
+                <TooltipProvider delay={300}>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <span className='text-muted-foreground truncate font-mono text-xs tabular-nums' />
+                      }
+                    >
+                      {sensitiveVisible ? log.request_ip : '••••'}
+                    </TooltipTrigger>
+                    {sensitiveVisible && log.request_ip.length > 15 && (
+                      <TooltipContent side='top'>
+                        {log.request_ip}
+                      </TooltipContent>
+                    )}
+                  </Tooltip>
+                </TooltipProvider>
+              </div>
+            )
+          },
+          meta: { label: t('request_ip') },
         }
       )
     }
@@ -748,17 +786,26 @@ export function useCommonLogsColumns(
 
           const promptTokens = log.prompt_tokens || 0
           const completionTokens = log.completion_tokens || 0
-          if (promptTokens === 0 && completionTokens === 0) {
+          const cacheReadTokens = other?.cache_tokens || 0
+          const cacheWriteTokens = getLogCacheWriteTokens(other)
+          if (
+            promptTokens === 0 &&
+            completionTokens === 0 &&
+            cacheReadTokens === 0 &&
+            cacheWriteTokens === 0
+          ) {
             return <span className='text-muted-foreground text-xs'>-</span>
           }
 
-          const cacheReadTokens = other?.cache_tokens || 0
-          const cacheWrite5m = other?.cache_creation_tokens_5m || 0
-          const cacheWrite1h = other?.cache_creation_tokens_1h || 0
-          const hasSplitCache = cacheWrite5m > 0 || cacheWrite1h > 0
-          const cacheWriteTokens = hasSplitCache
-            ? cacheWrite5m + cacheWrite1h
-            : other?.cache_creation_tokens || 0
+          const cacheHitRate = isAdmin ? getLogCacheHitRate(log, other) : null
+          const formattedCacheHitRate =
+            cacheHitRate !== null
+              ? formatLogCacheHitRate(cacheHitRate, locale)
+              : null
+          const showCacheLine =
+            cacheReadTokens > 0 ||
+            cacheWriteTokens > 0 ||
+            formattedCacheHitRate !== null
 
           return (
             <div className='flex flex-col gap-0.5'>
@@ -766,11 +813,26 @@ export function useCommonLogsColumns(
                 {promptTokens.toLocaleString()} /{' '}
                 {completionTokens.toLocaleString()}
               </span>
-              {(cacheReadTokens > 0 || cacheWriteTokens > 0) && (
-                <div className='flex items-center gap-1 text-[11px]'>
+              {showCacheLine && (
+                <div className='flex flex-wrap items-center gap-1 text-[11px]'>
                   {cacheReadTokens > 0 && (
                     <span className='text-muted-foreground/60'>
                       {t('Cache')}↓ {cacheReadTokens.toLocaleString()}
+                    </span>
+                  )}
+                  {formattedCacheHitRate !== null && (
+                    <span
+                      data-slot='cache-hit-rate'
+                      title={`${t('Cache Rate')}: ${formattedCacheHitRate}`}
+                      aria-label={`${t('Cache Rate')}: ${formattedCacheHitRate}`}
+                      className={cn(
+                        'font-mono tabular-nums',
+                        cacheHitRate !== null && cacheHitRate > 0
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-muted-foreground/60'
+                      )}
+                    >
+                      {t('Cache Rate')} {formattedCacheHitRate}
                     </span>
                   )}
                   {cacheWriteTokens > 0 && (
@@ -915,5 +977,5 @@ export function useCommonLogsColumns(
     return columns
     // Log formatters read currency settings from the store.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [t, isAdmin, isRoot, showBillingSource, currency])
+  }, [t, locale, isAdmin, isRoot, showBillingSource, currency])
 }

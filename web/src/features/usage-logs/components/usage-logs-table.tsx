@@ -159,7 +159,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
               type: 'string' as const,
             },
             {
-              columnId: '请求 IP',
+              columnId: 'request_ip',
               searchKey: 'request_ip',
               type: 'string' as const,
             },
@@ -256,6 +256,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
           table={table}
           isLoading={isLoadingData}
           logCategory={logCategory}
+          isAdmin={isAdmin}
         />
       }
       toolbar={

@@ -681,3 +681,75 @@ export function renderAuditContent(
   const params = { ...op.params }
   return t(template, params)
 }
+
+function toNonNegativeFiniteNumber(value: number | undefined): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? value
+    : 0
+}
+
+/**
+ * Return the normalized cache write token count without double-counting
+ * split 5m/1h values or OpenAI 12h writes that are already included in
+ * `cache_creation_tokens`.
+ */
+export function getLogCacheWriteTokens(
+  other: LogOtherData | null | undefined
+): number {
+  if (!other) return 0
+  const normalized = toNonNegativeFiniteNumber(other.cache_write_tokens)
+  if (normalized > 0) return normalized
+
+  const cacheWrite5m = toNonNegativeFiniteNumber(other.cache_creation_tokens_5m)
+  const cacheWrite1h = toNonNegativeFiniteNumber(other.cache_creation_tokens_1h)
+  const cacheCreation = toNonNegativeFiniteNumber(other.cache_creation_tokens)
+  const splitTotal = cacheWrite5m + cacheWrite1h
+
+  if (splitTotal > 0) {
+    return Math.max(cacheCreation, splitTotal)
+  }
+  return cacheCreation
+}
+
+/**
+ * Compute the cache read hit rate for a usage log in `[0, 1]`, or `null` when
+ * the log has no positive input token denominator.
+ */
+export function getLogCacheHitRate(
+  log: Pick<UsageLog, 'prompt_tokens'>,
+  other: LogOtherData | null | undefined
+): number | null {
+  const promptTokens = toNonNegativeFiniteNumber(log.prompt_tokens)
+  const cacheReadTokens = toNonNegativeFiniteNumber(other?.cache_tokens)
+  const cacheWriteTokens = getLogCacheWriteTokens(other)
+
+  const billingLen = toNonNegativeFiniteNumber(other?.billing_tokens?.len)
+  const inputTokensTotal = toNonNegativeFiniteNumber(other?.input_tokens_total)
+  const isAnthropic =
+    other?.usage_semantic === 'anthropic' || other?.claude === true
+
+  let totalInput = promptTokens
+  if (billingLen > 0) {
+    totalInput = billingLen
+  } else if (inputTokensTotal > 0) {
+    totalInput = inputTokensTotal
+  } else if (isAnthropic) {
+    totalInput = promptTokens + cacheReadTokens + cacheWriteTokens
+  }
+
+  if (totalInput <= 0) return null
+  return Math.min(1, Math.max(0, cacheReadTokens / totalInput))
+}
+
+/**
+ * Format a `[0, 1]` cache hit rate as a localized percentage string.
+ */
+export function formatLogCacheHitRate(
+  rate: number,
+  locale?: Intl.LocalesArgument
+): string {
+  return new Intl.NumberFormat(locale, {
+    style: 'percent',
+    maximumFractionDigits: 2,
+  }).format(rate)
+}

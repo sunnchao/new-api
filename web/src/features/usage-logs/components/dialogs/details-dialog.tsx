@@ -68,6 +68,7 @@ import {
 import { pluginUsageSchema } from '@/features/pricing/lib/plugin-pricing'
 import { PolicyDecisionRecord } from '@/features/system-settings/request-policies/decision-record'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
+import { toIntlLocale } from '@/i18n/languages'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import { formatLogQuota, formatTokens, formatUseTime } from '@/lib/format'
 import { translateServerText } from '@/lib/server-error-message'
@@ -80,6 +81,8 @@ import {
   getParamOverrideActionLabel,
   parseAuditLine,
   decodeBillingExprB64,
+  formatLogCacheHitRate,
+  getLogCacheHitRate,
   getTieredBillingSummary,
   getMatchedFixedRequestRule,
   hasAnyCacheTokens,
@@ -417,8 +420,13 @@ function BillingBreakdown(props: {
   )
 }
 
-function TokenBreakdown(props: { log: UsageLog; other: LogOtherData }) {
-  const { t } = useTranslation()
+function TokenBreakdown(props: {
+  log: UsageLog
+  other: LogOtherData
+  isAdmin: boolean
+}) {
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const { log, other } = props
 
   const promptTokens = log.prompt_tokens || 0
@@ -431,7 +439,13 @@ function TokenBreakdown(props: { log: UsageLog; other: LogOtherData }) {
   // cache_creation_tokens counts OpenAI 30-minute and 12-hour writes together.
   const cacheWrite30m =
     cacheWrite12h > 0 ? Math.max(cacheWrite - cacheWrite12h, 0) : 0
-  const hasTokens = promptTokens > 0 || completionTokens > 0
+  const hasTokens =
+    promptTokens > 0 ||
+    completionTokens > 0 ||
+    cacheRead > 0 ||
+    cacheWrite > 0 ||
+    cacheWrite5m > 0 ||
+    cacheWrite1h > 0
 
   if (!hasTokens) return null
 
@@ -442,6 +456,7 @@ function TokenBreakdown(props: { log: UsageLog; other: LogOtherData }) {
     compiled.status === 'ready' ? compiled.variables : [],
     log.model_name
   )
+  const cacheHitRate = props.isAdmin ? getLogCacheHitRate(log, other) : null
 
   const rows: Array<{ label: string; value: string }> = []
 
@@ -455,6 +470,13 @@ function TokenBreakdown(props: { log: UsageLog; other: LogOtherData }) {
     rows.push({
       label: t('Cache Read'),
       value: cacheRead.toLocaleString(),
+    })
+  }
+
+  if (cacheHitRate !== null) {
+    rows.push({
+      label: t('Cache Rate'),
+      value: formatLogCacheHitRate(cacheHitRate, locale),
     })
   }
 
@@ -792,6 +814,19 @@ export function DetailsDialog(props: DetailsDialogProps) {
                 <span className='flex items-center gap-1'>
                   <Globe className='size-3 text-amber-500' aria-hidden='true' />
                   {props.log.ip}
+                </span>
+              }
+              mono
+            />
+          )}
+
+          {props.isAdmin && props.log.request_ip && (
+            <DetailRow
+              label={t('request_ip')}
+              value={
+                <span className='flex items-center gap-1'>
+                  <Globe className='size-3 text-sky-500' aria-hidden='true' />
+                  {props.log.request_ip}
                 </span>
               }
               mono
@@ -1248,7 +1283,11 @@ export function DetailsDialog(props: DetailsDialogProps) {
 
         {/* Token breakdown (for consume/error types with token data) */}
         {isDisplayableType(props.log.type) && other && (
-          <TokenBreakdown log={props.log} other={other} />
+          <TokenBreakdown
+            log={props.log}
+            other={other}
+            isAdmin={props.isAdmin}
+          />
         )}
 
         {/* Billing breakdown (consume type) */}

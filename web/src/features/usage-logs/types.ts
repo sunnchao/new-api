@@ -274,6 +274,9 @@ export interface LogOtherData {
   cache_tokens?: number
   image_cache_tokens?: number
   billing_tokens?: Record<string, number>
+  usage_semantic?: string
+  cache_write_tokens?: number
+  input_tokens_total?: number
   cache_creation_tokens?: number
   cache_creation_tokens_5m?: number
   cache_creation_tokens_1h?: number

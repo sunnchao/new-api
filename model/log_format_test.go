@@ -114,6 +114,7 @@ func TestLegacyLogOtherVisibilityIsRoleSeparated(t *testing.T) {
 			Id:          99,
 			ChannelId:   77,
 			ChannelName: "resolved-secret-channel",
+			RequestIp:   "203.0.113.10",
 			Other:       other,
 		}}
 
@@ -122,6 +123,7 @@ func TestLegacyLogOtherVisibilityIsRoleSeparated(t *testing.T) {
 		assert.Equal(t, 11, logs[0].Id)
 		assert.Equal(t, 77, logs[0].ChannelId)
 		assert.Empty(t, logs[0].ChannelName)
+		assert.Empty(t, logs[0].RequestIp)
 		parsed, err := common.StrToMap(logs[0].Other)
 		require.NoError(t, err)
 		assert.Equal(t, "/v1/chat/completions", parsed["request_path"])
@@ -139,9 +141,11 @@ func TestLegacyLogOtherVisibilityIsRoleSeparated(t *testing.T) {
 	})
 
 	t.Run("admin", func(t *testing.T) {
-		logs := []*Log{{Other: other}}
+		logs := []*Log{{RequestIp: "203.0.113.10", Other: other}}
 
 		FormatAdminLogs(logs)
+
+		assert.Equal(t, "203.0.113.10", logs[0].RequestIp)
 
 		parsed, err := common.StrToMap(logs[0].Other)
 		require.NoError(t, err)
@@ -156,9 +160,11 @@ func TestLegacyLogOtherVisibilityIsRoleSeparated(t *testing.T) {
 	})
 
 	t.Run("root", func(t *testing.T) {
-		logs := []*Log{{Other: other}}
+		logs := []*Log{{RequestIp: "203.0.113.10", Other: other}}
 
 		FormatRootLogs(logs)
+
+		assert.Equal(t, "203.0.113.10", logs[0].RequestIp)
 
 		parsed, err := common.StrToMap(logs[0].Other)
 		require.NoError(t, err)
@@ -219,9 +225,11 @@ func TestLogFormattingPreservesLargeIntegerLexemes(t *testing.T) {
 	})
 
 	t.Run("admin", func(t *testing.T) {
-		logs := []*Log{{Other: other}}
+		logs := []*Log{{RequestIp: "203.0.113.10", Other: other}}
 
 		FormatAdminLogs(logs)
+
+		assert.Equal(t, "203.0.113.10", logs[0].RequestIp)
 
 		assert.Contains(t, logs[0].Other, `"public_id":9007199254740993`)
 		assert.Contains(t, logs[0].Other, `"admin_id":9007199254740995`)
@@ -229,9 +237,11 @@ func TestLogFormattingPreservesLargeIntegerLexemes(t *testing.T) {
 	})
 
 	t.Run("root", func(t *testing.T) {
-		logs := []*Log{{Other: other}}
+		logs := []*Log{{RequestIp: "203.0.113.10", Other: other}}
 
 		FormatRootLogs(logs)
+
+		assert.Equal(t, "203.0.113.10", logs[0].RequestIp)
 
 		assert.Equal(t, other, logs[0].Other)
 	})
