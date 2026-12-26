@@ -403,7 +403,11 @@ function checkExpressionTypes(ast: ExpressionNode): void {
       }
       if (node.name === 'group') result = 'string'
       else if (node.name === 'header') result = 'string'
-      else if (node.name === 'has') {
+      else if (node.name === 'apply_request_rules') {
+        requireType(node.args[0], 'number')
+        requireType(node.args[1], 'string')
+        result = 'number'
+      } else if (node.name === 'has') {
         requireType(node.args[1], 'string')
         result = 'boolean'
       } else if (node.name === 'tier') {
@@ -458,6 +462,14 @@ function validateFixedPricingTree(
         return
       }
     }
+  }
+  if (
+    node.kind === 'call' &&
+    node.name === 'apply_request_rules' &&
+    node.args.length === 2
+  ) {
+    validateFixedPricingTree(node.args[0], rules)
+    return
   }
   if (
     node.kind === 'call' &&

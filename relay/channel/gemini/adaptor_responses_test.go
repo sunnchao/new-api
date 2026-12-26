@@ -1,6 +1,7 @@
 package gemini
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -215,4 +216,92 @@ func TestConvertEmbeddingRequestRejectsContentParts(t *testing.T) {
 	wire, err := common.Marshal(got)
 	require.NoError(t, err)
 	assert.JSONEq(t, `["a cat","a dog"]`, ojson.GetBytes(wire, "requests.#.content.parts.0.text").Raw)
+}
+
+func TestConvertImageRequestResolutionAndQuality(t *testing.T) {
+	tests := []struct {
+		name            string
+		request         dto.ImageRequest
+		wantAspectRatio string
+		wantImageSize   string
+	}{
+		{
+			name:            "explicit extra resolution 8K overrides quality and size",
+			request:         dto.ImageRequest{Model: "imagen-4.0-generate-001", Prompt: "cat", Size: "7680x4320", Quality: "standard", Extra: map[string]json.RawMessage{"resolution": json.RawMessage(`"8K"`)}},
+			wantAspectRatio: "16:9",
+			wantImageSize:   "8K",
+		},
+		{
+			name:            "lowercase extra resolution 8k normalizes to 8K",
+			request:         dto.ImageRequest{Model: "imagen-4.0-generate-001", Prompt: "cat", Size: "4320x7680", Extra: map[string]json.RawMessage{"resolution": json.RawMessage(`" 8k "`)}},
+			wantAspectRatio: "9:16",
+			wantImageSize:   "8K",
+		},
+		{
+			name:            "extra resolution 4k and 512px",
+			request:         dto.ImageRequest{Model: "imagen-4.0-generate-001", Prompt: "cat", Size: "8192x8192", Extra: map[string]json.RawMessage{"resolution": json.RawMessage(`"4k"`)}},
+			wantAspectRatio: "1:1",
+			wantImageSize:   "4K",
+		},
+		{
+			name:            "quality 8K and 4K and 512px",
+			request:         dto.ImageRequest{Model: "imagen-4.0-generate-001", Prompt: "cat", Size: "3840x2160", Quality: "8k"},
+			wantAspectRatio: "16:9",
+			wantImageSize:   "8K",
+		},
+		{
+			name:            "quality 4K",
+			request:         dto.ImageRequest{Model: "imagen-4.0-generate-001", Prompt: "cat", Size: "2160x3840", Quality: "4K"},
+			wantAspectRatio: "9:16",
+			wantImageSize:   "4K",
+		},
+		{
+			name:            "quality 512px",
+			request:         dto.ImageRequest{Model: "imagen-4.0-generate-001", Prompt: "cat", Size: "4096x4096", Quality: "512px"},
+			wantAspectRatio: "1:1",
+			wantImageSize:   "512px",
+		},
+		{
+			name:            "quality hd maps to 2K",
+			request:         dto.ImageRequest{Model: "imagen-4.0-generate-001", Prompt: "cat", Quality: "hd"},
+			wantAspectRatio: "1:1",
+			wantImageSize:   "2K",
+		},
+		{
+			name:            "unknown quality defaults to 1K",
+			request:         dto.ImageRequest{Model: "imagen-4.0-generate-001", Prompt: "cat", Quality: "ultra-custom"},
+			wantAspectRatio: "1:1",
+			wantImageSize:   "1K",
+		},
+		{
+			name:            "literal size 8K sets imageSize",
+			request:         dto.ImageRequest{Model: "imagen-4.0-generate-001", Prompt: "cat", Size: "8K"},
+			wantAspectRatio: "1:1",
+			wantImageSize:   "8K",
+		},
+		{
+			name:            "plain WxH without quality or resolution leaves imageSize empty",
+			request:         dto.ImageRequest{Model: "imagen-4.0-generate-001", Prompt: "cat", Size: "7680x4320"},
+			wantAspectRatio: "16:9",
+			wantImageSize:   "",
+		},
+		{
+			name:            "whitespace extra resolution falls through to quality",
+			request:         dto.ImageRequest{Model: "imagen-4.0-generate-001", Prompt: "cat", Quality: "4k", Extra: map[string]json.RawMessage{"resolution": json.RawMessage(`"   "`)}},
+			wantAspectRatio: "1:1",
+			wantImageSize:   "4K",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "imagen-4.0-generate-001"}}
+			got, err := (&Adaptor{}).ConvertImageRequest(nil, info, tc.request)
+			require.NoError(t, err)
+			imagenReq, ok := got.(dto.GeminiImageRequest)
+			require.True(t, ok)
+			assert.Equal(t, tc.wantAspectRatio, imagenReq.Parameters.AspectRatio)
+			assert.Equal(t, tc.wantImageSize, imagenReq.Parameters.ImageSize)
+		})
+	}
 }

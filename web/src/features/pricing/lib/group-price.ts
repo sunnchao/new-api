@@ -9,6 +9,7 @@ import {
   MATCH_LT,
   MATCH_LTE,
   MATCH_RANGE,
+  REQUEST_PRICE_UNIT_IMAGE,
   REQUEST_RULE_ACTION_FIXED,
   REQUEST_RULE_ACTION_MULTIPLIER,
   SOURCE_TIME,
@@ -46,7 +47,7 @@ type ResolveTieredDisplayPricingResult = {
   // Each entry represents one possible fixed-price rule that may apply.
   // matched=true means it will definitely apply; matched=false means it
   // depends on runtime token values (unknown conditions like `tokens`).
-  prices: { modelPrice: number; certain: boolean }[]
+  prices: { modelPrice: number; certain: boolean; perImage?: boolean }[]
 }
 
 type GroupPriceDisplayInput = {
@@ -264,7 +265,11 @@ export function resolveTieredDisplayPricing(
   // Collect all fixed-price rules that are matched or partially matched
   // (token_group condition matched but other conditions are unknown).
   // Also track the confirmed multiplier from fully-matched multiplier rules.
-  const candidatePrices: { modelPrice: number; certain: boolean }[] = []
+  const candidatePrices: {
+    modelPrice: number
+    certain: boolean
+    perImage?: boolean
+  }[] = []
   let confirmedMultiplier = 1
   let hasUnknownMultiplier = false
   // Track whether a certain fixed price has been found (first one wins at runtime).
@@ -285,12 +290,21 @@ export function resolveTieredDisplayPricing(
       const parsedPrice = Number.parseFloat(`${group.fixedPrice || ''}`.trim())
       if (!Number.isFinite(parsedPrice)) continue
 
+      const perImage = group.fixedPriceUnit === REQUEST_PRICE_UNIT_IMAGE
       if (matchState === 'matched') {
-        candidatePrices.push({ modelPrice: parsedPrice, certain: true })
+        candidatePrices.push({
+          modelPrice: parsedPrice,
+          certain: true,
+          perImage,
+        })
         certainFixedFound = true
       } else {
         // unknown — some conditions (e.g. tokens) are unknown at display time
-        candidatePrices.push({ modelPrice: parsedPrice, certain: false })
+        candidatePrices.push({
+          modelPrice: parsedPrice,
+          certain: false,
+          perImage,
+        })
       }
       continue
     }
@@ -315,6 +329,7 @@ export function resolveTieredDisplayPricing(
     prices: candidatePrices.map((p) => ({
       modelPrice: p.modelPrice * confirmedMultiplier,
       certain: p.certain,
+      ...(p.perImage ? { perImage: true } : {}),
     })),
   }
 }
@@ -408,6 +423,14 @@ export function getGroupPriceDisplay({
         quota_type: resolvedPricing.effectiveQuotaType,
         model_price: p.modelPrice,
       }
+      let suffixKey = 'per request'
+      if (p.perImage) {
+        suffixKey = p.certain
+          ? 'per image'
+          : 'per image (if extra conditions met)'
+      } else if (!p.certain) {
+        suffixKey = 'per request (if extra conditions met)'
+      }
       return {
         key: `fixed-${i}`,
         labelKey: 'Model Price',
@@ -419,9 +442,7 @@ export function getGroupPriceDisplay({
           usdExchangeRate,
           { [group]: ratio }
         ),
-        suffixKey: p.certain
-          ? 'per request'
-          : 'per request (if extra conditions met)',
+        suffixKey,
       }
     })
 

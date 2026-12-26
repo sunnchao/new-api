@@ -59,6 +59,7 @@ export const BILLING_FUNCTIONS: Readonly<Record<string, number>> = {
   abs: 1,
   ceil: 1,
   floor: 1,
+  apply_request_rules: 2,
 }
 
 export type ExpressionNode = (
@@ -106,6 +107,8 @@ export type BillingRequestRule = {
   cond: string
   multiplier: number
   matched: boolean
+  fixedPrice?: number
+  fixedPriceUnit?: 'request' | 'image'
 }
 export type CompiledBillingExpression = {
   status: 'ready'

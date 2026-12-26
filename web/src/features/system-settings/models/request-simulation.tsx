@@ -28,6 +28,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
+import { Combobox } from '@/components/ui/combobox'
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import {
@@ -42,6 +43,11 @@ import {
   type PricingCurrency,
 } from '@/features/model-pricing/currency'
 import { useBillingTime } from '@/features/pricing/hooks/use-billing-time'
+import {
+  requestRuleUsesImageCount,
+  requestRuleUsesTokenGroup,
+  splitBillingExprAndRequestRules,
+} from '@/features/pricing/lib/billing-expr'
 import { formatBillingCondition } from '@/features/pricing/lib/billing-expression/condition-display'
 import { compileBillingExpression } from '@/features/pricing/lib/billing-expression/parser'
 import { evaluateBillingExpression } from '@/features/pricing/lib/billing-expression/runtime'
@@ -67,6 +73,7 @@ type RequestSimulationProps = {
   usage?: BillingSimulationContext['usage']
   currency?: PricingCurrency
   usageSchema?: BillingUsageSchema
+  availableGroups?: string[]
   mode: 'token' | 'task'
 }
 
@@ -77,13 +84,23 @@ export function RequestSimulation(props: RequestSimulationProps) {
   const headersId = useId()
   const timeId = useId()
   const imageCountId = useId()
+  const tokenGroupId = useId()
   const [imageCount, setImageCount] = useState('1')
+  const [tokenGroup, setTokenGroup] = useState('')
   const compiled = useMemo(
     () => compileBillingExpression(props.expression),
     [props.expression]
   )
+  const split = useMemo(
+    () => splitBillingExprAndRequestRules(props.expression),
+    [props.expression]
+  )
   const usesImageCount =
-    compiled.status === 'ready' && compiled.variables.has('image_count')
+    (compiled.status === 'ready' && compiled.variables.has('image_count')) ||
+    requestRuleUsesImageCount(split.requestRuleExpr)
+  const usesTokenGroup =
+    (compiled.status === 'ready' && compiled.functions.has('group')) ||
+    requestRuleUsesTokenGroup(split.requestRuleExpr)
   const booleanFields = Object.entries(props.usageSchema ?? {}).filter(
     ([, field]) => field.type === 'boolean'
   )
@@ -173,6 +190,7 @@ export function RequestSimulation(props: RequestSimulationProps) {
       imageCount: Number(imageCount),
       tokens: props.tokens,
       usage,
+      group: tokenGroup.trim() || undefined,
       now,
       request: {
         body: requestBody,
@@ -182,6 +200,7 @@ export function RequestSimulation(props: RequestSimulationProps) {
   }, [
     open,
     imageCount,
+    tokenGroup,
     body,
     headers,
     timeMode,
@@ -238,6 +257,24 @@ export function RequestSimulation(props: RequestSimulationProps) {
             <FieldDescription>
               {t('Reserve requested images; settle returned images.')}
             </FieldDescription>
+          </Field>
+        )}
+        {usesTokenGroup && (
+          <Field>
+            <FieldLabel htmlFor={tokenGroupId}>{t('Token group')}</FieldLabel>
+            <Combobox
+              id={tokenGroupId}
+              aria-label={t('Token group')}
+              options={(props.availableGroups ?? []).map((group) => ({
+                value: group,
+                label: group,
+              }))}
+              value={tokenGroup}
+              allowCustomValue
+              onValueChange={(value) => setTokenGroup(value ?? '')}
+              placeholder='default'
+              className='w-full sm:w-56'
+            />
           </Field>
         )}
         <p className='text-muted-foreground text-xs'>
@@ -357,7 +394,11 @@ export function RequestSimulation(props: RequestSimulationProps) {
                 success.cost / (props.mode === 'token' ? 1_000_000 : 1),
                 props.currency
               )}
-              {success.billingUnit === 'request' && `/${t('request')}`}
+              {success.billingUnit === 'request' &&
+                success.imageCount === undefined &&
+                `/${t('request')}`}
+              {success.imageCount !== undefined &&
+                ` · ${t('Image count {{count}}', { count: success.imageCount })}`}
             </p>
             {success.matchedTier && (
               <Badge variant='outline'>
@@ -366,18 +407,28 @@ export function RequestSimulation(props: RequestSimulationProps) {
             )}
             {success.requestRules.length > 0 && (
               <ul className='space-y-1'>
-                {ruleRows.map((rule) => (
-                  <li key={rule.key} className='text-xs break-words'>
-                    <span>
-                      {t(rule.matched ? 'Matched' : 'Not matched')} · ×
-                      {rule.multiplier}
-                    </span>{' '}
-                    <span>
-                      {formatBillingCondition(rule.cond, t, i18n.language) ??
-                        rule.cond}
-                    </span>
-                  </li>
-                ))}
+                {ruleRows.map((rule) => {
+                  const unitSuffix =
+                    rule.fixedPriceUnit === 'image'
+                      ? `/${t('image')}`
+                      : `/${t('request')}`
+                  const actionLabel =
+                    rule.fixedPrice !== undefined
+                      ? `${formatPricingAmount(rule.fixedPrice, props.currency)}${unitSuffix}`
+                      : `×${rule.multiplier}`
+                  return (
+                    <li key={rule.key} className='text-xs break-words'>
+                      <span>
+                        {t(rule.matched ? 'Matched' : 'Not matched')} ·{' '}
+                        {actionLabel}
+                      </span>{' '}
+                      <span>
+                        {formatBillingCondition(rule.cond, t, i18n.language) ??
+                          rule.cond}
+                      </span>
+                    </li>
+                  )
+                })}
               </ul>
             )}
           </div>

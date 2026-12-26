@@ -1,9 +1,11 @@
 package helper
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	_ "github.com/QuantumNous/new-api/plugins"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relaymode "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
@@ -972,6 +975,299 @@ func TestModelPriceHelperOverlaysOpenAIImageSize(t *testing.T) {
 	assert.True(t, priceData.UsePrice)
 	assert.Equal(t, 0.02, priceData.ModelPrice)
 	assert.Equal(t, 10000, priceData.QuotaToPreConsume)
+}
+
+func TestModelPriceHelperApplyRequestRulesReadsRealJSONBody(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	previous := config.GlobalConfig.ExportAllConfigs()
+	previousQuotaPerUnit := common.QuotaPerUnit
+	t.Cleanup(func() {
+		require.NoError(t, config.GlobalConfig.LoadFromDB(previous))
+		common.QuotaPerUnit = previousQuotaPerUnit
+	})
+	common.QuotaPerUnit = 500000
+
+	payload := base64.StdEncoding.EncodeToString([]byte(`{
+		"version": 1,
+		"groups": [
+			{"conditions": [{"source": "param", "path": "generationConfig.imageConfig.imageSize", "mode": "eq", "value": "512px"}], "action_type": "fixed", "fixed_price": "0.045", "fixed_price_unit": "image"},
+			{"conditions": [{"source": "param", "path": "generationConfig.imageConfig.imageSize", "mode": "eq", "value": "1K"}], "action_type": "fixed", "fixed_price": "0.067", "fixed_price_unit": "image"},
+			{"conditions": [{"source": "param", "path": "generationConfig.imageConfig.imageSize", "mode": "eq", "value": "2K"}], "action_type": "fixed", "fixed_price": "0.101", "fixed_price_unit": "image"},
+			{"conditions": [{"source": "param", "path": "generationConfig.imageConfig.imageSize", "mode": "eq", "value": "4K"}], "action_type": "fixed", "fixed_price": "0.151", "fixed_price_unit": "image"},
+			{"conditions": [{"source": "param", "path": "generationConfig.imageConfig.imageSize", "mode": "eq", "value": "8K"}], "action_type": "fixed", "fixed_price": "0.226", "fixed_price_unit": "image"}
+		]
+	}`))
+	expr := `apply_request_rules(tier("base", p * 1.5 + c * 7.5 + img * 1.5 + img_o * 30), "` + payload + `")`
+
+	chatPayload := base64.StdEncoding.EncodeToString([]byte(`{
+		"version": 1,
+		"groups": [
+			{"conditions": [{"source": "param", "path": "service_tier", "mode": "eq", "value": "fast"}, {"source": "header", "path": "x-plan", "mode": "eq", "value": "pro"}, {"source": "token_group", "mode": "eq", "value": "vip"}], "action_type": "fixed", "fixed_price": "0.25", "fixed_price_unit": "request"}
+		]
+	}`))
+	chatExpr := `apply_request_rules(tier("base", p * 2 + c * 8), "` + chatPayload + `")`
+
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"billing_setting.billing_mode":         `{"gemini-res-test":"tiered_expr","chat-rule-test":"tiered_expr"}`,
+		"billing_setting.billing_expr":         fmt.Sprintf(`{"gemini-res-test":%q,"chat-rule-test":%q}`, expr, chatExpr),
+		"group_ratio_setting.group_ratio":      `{"default":1,"vip":1}`,
+		"quota_setting.pre_consume_multiplier": "1",
+	}))
+	billingexpr.InvalidateCache()
+	require.NoError(t, billing_setting.SmokeTestExpr(expr))
+	require.NoError(t, billing_setting.SmokeTestExpr(chatExpr))
+
+	for _, tc := range []struct {
+		name           string
+		model          string
+		path           string
+		relayMode      int
+		group          string
+		headers        map[string]string
+		body           string
+		actualImages   int64
+		wantPreConsume int
+		wantSettle     int
+		wantTier       string
+		wantUnit       billingexpr.BillingUnit
+		wantImageCount *int
+	}{
+		{
+			name:           "gemini 512px single image",
+			model:          "gemini-res-test",
+			path:           "/v1beta/models/gemini-res-test:generateContent",
+			relayMode:      relaymode.RelayModeGemini,
+			group:          "default",
+			body:           `{"contents":[{"parts":[{"text":"cat"}]}],"generationConfig":{"imageConfig":{"imageSize":"512px"}}}`,
+			actualImages:   1,
+			wantPreConsume: 22500,
+			wantSettle:     22500,
+			wantTier:       "request_fixed_1",
+			wantUnit:       billingexpr.BillingUnitRequest,
+			wantImageCount: common.GetPointer(1),
+		},
+		{
+			name:           "gemini 1K two rendered images",
+			model:          "gemini-res-test",
+			path:           "/v1beta/models/gemini-res-test:generateContent",
+			relayMode:      relaymode.RelayModeGemini,
+			group:          "default",
+			body:           `{"contents":[{"parts":[{"text":"cat"}]}],"generationConfig":{"imageConfig":{"imageSize":"1K"}}}`,
+			actualImages:   2,
+			wantPreConsume: 33500,
+			wantSettle:     67000,
+			wantTier:       "request_fixed_2",
+			wantUnit:       billingexpr.BillingUnitRequest,
+			wantImageCount: common.GetPointer(2),
+		},
+		{
+			name:           "gemini 2K",
+			model:          "gemini-res-test",
+			path:           "/v1beta/models/gemini-res-test:generateContent",
+			relayMode:      relaymode.RelayModeGemini,
+			group:          "default",
+			body:           `{"contents":[{"parts":[{"text":"cat"}]}],"generationConfig":{"imageConfig":{"imageSize":"2K"}}}`,
+			actualImages:   1,
+			wantPreConsume: 50500,
+			wantSettle:     50500,
+			wantTier:       "request_fixed_3",
+			wantUnit:       billingexpr.BillingUnitRequest,
+			wantImageCount: common.GetPointer(1),
+		},
+		{
+			name:           "gemini 4K",
+			model:          "gemini-res-test",
+			path:           "/v1beta/models/gemini-res-test:generateContent",
+			relayMode:      relaymode.RelayModeGemini,
+			group:          "default",
+			body:           `{"contents":[{"parts":[{"text":"cat"}]}],"generationConfig":{"imageConfig":{"imageSize":"4K"}}}`,
+			actualImages:   1,
+			wantPreConsume: 75500,
+			wantSettle:     75500,
+			wantTier:       "request_fixed_4",
+			wantUnit:       billingexpr.BillingUnitRequest,
+			wantImageCount: common.GetPointer(1),
+		},
+		{
+			name:           "gemini 8K two rendered images",
+			model:          "gemini-res-test",
+			path:           "/v1beta/models/gemini-res-test:generateContent",
+			relayMode:      relaymode.RelayModeGemini,
+			group:          "default",
+			body:           `{"contents":[{"parts":[{"text":"cat"}]}],"generationConfig":{"imageConfig":{"imageSize":"8K"}}}`,
+			actualImages:   2,
+			wantPreConsume: 113000,
+			wantSettle:     226000,
+			wantTier:       "request_fixed_5",
+			wantUnit:       billingexpr.BillingUnitRequest,
+			wantImageCount: common.GetPointer(2),
+		},
+		{
+			name:           "gemini missing imageSize falls back to token base",
+			model:          "gemini-res-test",
+			path:           "/v1beta/models/gemini-res-test:generateContent",
+			relayMode:      relaymode.RelayModeGemini,
+			group:          "default",
+			body:           `{"contents":[{"parts":[{"text":"cat"}]}]}`,
+			wantPreConsume: 750,
+			wantSettle:     750,
+			wantTier:       "base",
+			wantUnit:       billingexpr.BillingUnitToken,
+			wantImageCount: common.GetPointer(1),
+		},
+		{
+			name:           "chat completions matches param header and token_group",
+			model:          "chat-rule-test",
+			path:           "/v1/chat/completions",
+			relayMode:      relaymode.RelayModeChatCompletions,
+			group:          "vip",
+			headers:        map[string]string{"X-Plan": "pro"},
+			body:           `{"model":"chat-rule-test","service_tier":"fast","messages":[{"role":"user","content":"hi"}]}`,
+			actualImages:   3,
+			wantPreConsume: 125000,
+			wantSettle:     125000,
+			wantTier:       "request_fixed_1",
+			wantUnit:       billingexpr.BillingUnitRequest,
+			wantImageCount: nil,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			req := httptest.NewRequest(http.MethodPost, tc.path, bytes.NewBufferString(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			for key, val := range tc.headers {
+				req.Header.Set(key, val)
+			}
+			ctx.Request = req
+			ctx.Set("group", tc.group)
+			t.Cleanup(func() { common.CleanupBodyStorage(ctx) })
+
+			info := &relaycommon.RelayInfo{
+				OriginModelName: tc.model,
+				UserGroup:       tc.group,
+				UsingGroup:      tc.group,
+				RelayMode:       tc.relayMode,
+				RequestHeaders:  tc.headers,
+			}
+
+			priceData, err := ModelPriceHelper(ctx, info, 1000, &types.TokenCountMeta{})
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantPreConsume, priceData.QuotaToPreConsume)
+			require.NotNil(t, info.BillingRequestInput)
+			assert.JSONEq(t, tc.body, string(info.BillingRequestInput.Body))
+			require.NotNil(t, info.TieredBillingSnapshot)
+			assert.Equal(t, tc.wantTier, info.TieredBillingSnapshot.EstimatedTier)
+			assert.Equal(t, tc.wantUnit, info.TieredBillingSnapshot.EstimatedBillingUnit)
+
+			if tc.actualImages > 0 {
+				info.UpdateImageCount(tc.actualImages)
+			}
+			ok, quota, res := service.TryTieredSettle(info, billingexpr.TokenParams{P: 1000, Len: 1000})
+			require.True(t, ok)
+			require.NotNil(t, res)
+			assert.Equal(t, tc.wantSettle, quota)
+			assert.Equal(t, tc.wantTier, res.MatchedTier)
+			assert.Equal(t, tc.wantUnit, res.BillingUnit)
+			assert.Equal(t, tc.wantImageCount, res.ImageCount)
+		})
+	}
+
+	t.Run("openai image resolution 8K works for json generations and multipart edits in per-image and per-request modes", func(t *testing.T) {
+		perImagePayload := base64.StdEncoding.EncodeToString([]byte(`{
+			"version": 1,
+			"groups": [
+				{"conditions": [{"source": "param", "path": "resolution", "mode": "eq", "value": "8K"}], "action_type": "fixed", "fixed_price": "0.20", "fixed_price_unit": "image"}
+			]
+		}`))
+		perRequestPayload := base64.StdEncoding.EncodeToString([]byte(`{
+			"version": 1,
+			"groups": [
+				{"conditions": [{"source": "param", "path": "resolution", "mode": "eq", "value": "8K"}, {"source": "param", "path": "quality", "mode": "eq", "value": "high"}], "action_type": "fixed", "fixed_price": "0.35", "fixed_price_unit": "request"}
+			]
+		}`))
+		perImageExpr := `apply_request_rules(tier("image", fixed(0.04)) * image_count, "` + perImagePayload + `")`
+		perRequestExpr := `apply_request_rules(tier("base", p * 2 + c * 8), "` + perRequestPayload + `")`
+
+		require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+			"billing_setting.billing_mode":         `{"oai-img-per-image":"tiered_expr","oai-img-per-request":"tiered_expr"}`,
+			"billing_setting.billing_expr":         fmt.Sprintf(`{"oai-img-per-image":%q,"oai-img-per-request":%q}`, perImageExpr, perRequestExpr),
+			"group_ratio_setting.group_ratio":      `{"default":1}`,
+			"quota_setting.pre_consume_multiplier": "1",
+		}))
+		billingexpr.InvalidateCache()
+		require.NoError(t, billing_setting.SmokeTestExpr(perImageExpr))
+		require.NoError(t, billing_setting.SmokeTestExpr(perRequestExpr))
+
+		buildMultipartCtx := func(t *testing.T, modelName string) (*gin.Context, *dto.ImageRequest) {
+			var body bytes.Buffer
+			writer := multipart.NewWriter(&body)
+			require.NoError(t, writer.WriteField("model", modelName))
+			require.NoError(t, writer.WriteField("prompt", "secret prompt"))
+			require.NoError(t, writer.WriteField("n", "2"))
+			require.NoError(t, writer.WriteField("size", "7680x4320"))
+			require.NoError(t, writer.WriteField("quality", "high"))
+			require.NoError(t, writer.WriteField("resolution", "8K"))
+			part, err := writer.CreateFormFile("image", "input.png")
+			require.NoError(t, err)
+			_, err = part.Write([]byte("raw-image-bytes"))
+			require.NoError(t, err)
+			require.NoError(t, writer.Close())
+
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/images/edits", &body)
+			ctx.Request.Header.Set("Content-Type", writer.FormDataContentType())
+			ctx.Set("group", "default")
+			parsed, err := GetAndValidOpenAIImageRequest(ctx, relaymode.RelayModeImagesEdits)
+			require.NoError(t, err)
+			return ctx, parsed
+		}
+
+		// Multipart per-image
+		ctx, req := buildMultipartCtx(t, "oai-img-per-image")
+		info := &relaycommon.RelayInfo{OriginModelName: "oai-img-per-image", UserGroup: "default", UsingGroup: "default", RelayMode: relaymode.RelayModeImagesEdits, Request: req}
+		priceData, err := ModelPriceHelper(ctx, info, 100, &types.TokenCountMeta{})
+		require.NoError(t, err)
+		assert.Equal(t, 200000, priceData.QuotaToPreConsume)
+		assert.NotContains(t, string(info.BillingRequestInput.Body), "raw-image-bytes")
+		assert.NotContains(t, string(info.BillingRequestInput.Body), "secret prompt")
+		ok, settleQuota, res := service.TryTieredSettle(info, billingexpr.TokenParams{})
+		require.True(t, ok)
+		assert.Equal(t, 200000, settleQuota)
+		assert.Equal(t, common.GetPointer(2), res.ImageCount)
+
+		// Multipart pure per-request (no image_count in expression)
+		ctx, req = buildMultipartCtx(t, "oai-img-per-request")
+		info = &relaycommon.RelayInfo{OriginModelName: "oai-img-per-request", UserGroup: "default", UsingGroup: "default", RelayMode: relaymode.RelayModeImagesEdits, Request: req}
+		priceData, err = ModelPriceHelper(ctx, info, 100, &types.TokenCountMeta{})
+		require.NoError(t, err)
+		assert.Equal(t, 175000, priceData.QuotaToPreConsume)
+		assert.Nil(t, info.BillingRequestInput.ImageCount)
+		assert.NotContains(t, string(info.BillingRequestInput.Body), "raw-image-bytes")
+		assert.NotContains(t, string(info.BillingRequestInput.Body), "secret prompt")
+		ok, settleQuota, res = service.TryTieredSettle(info, billingexpr.TokenParams{})
+		require.True(t, ok)
+		assert.Equal(t, 175000, settleQuota)
+		assert.Equal(t, "request_fixed_1", res.MatchedTier)
+		assert.Nil(t, res.ImageCount)
+
+		// JSON generations per-image
+		jsonBody := `{"model":"oai-img-per-image","prompt":"cat","n":2,"resolution":"8K","size":"8192x8192"}`
+		ctx, _ = gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", bytes.NewBufferString(jsonBody))
+		ctx.Request.Header.Set("Content-Type", "application/json")
+		ctx.Set("group", "default")
+		t.Cleanup(func() { common.CleanupBodyStorage(ctx) })
+		req, err = GetAndValidOpenAIImageRequest(ctx, relaymode.RelayModeImagesGenerations)
+		require.NoError(t, err)
+		info = &relaycommon.RelayInfo{OriginModelName: "oai-img-per-image", UserGroup: "default", UsingGroup: "default", RelayMode: relaymode.RelayModeImagesGenerations, Request: req}
+		priceData, err = ModelPriceHelper(ctx, info, 100, &types.TokenCountMeta{})
+		require.NoError(t, err)
+		assert.Equal(t, 200000, priceData.QuotaToPreConsume)
+		ok, settleQuota, res = service.TryTieredSettle(info, billingexpr.TokenParams{})
+		require.True(t, ok)
+		assert.Equal(t, 200000, settleQuota)
+		assert.Equal(t, common.GetPointer(2), res.ImageCount)
+	})
 }
 
 func (s *priceTestReservation) ReserveBeforeSubmit(quota int) error { return s.Reserve(quota) }

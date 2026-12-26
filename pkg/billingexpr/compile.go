@@ -227,7 +227,7 @@ func compileEntryFromCacheByHash(exprStr, hash string) (*cachedEntry, error) {
 
 	entry := &cachedEntry{
 		prog:          prog,
-		usedVars:      extractUsedVars(prog),
+		usedVars:      extractUsedVars(tree.Node),
 		usedUsageKeys: extractUsedUsageKeys(prog),
 		requestRules:  patcher.requestRules,
 		version:       version,
@@ -260,9 +260,8 @@ func ExprVersion(exprStr string) int {
 	return v
 }
 
-func extractUsedVars(prog *vm.Program) map[string]bool {
+func extractUsedVars(node ast.Node) map[string]bool {
 	vars := make(map[string]bool)
-	node := prog.Node()
 	ast.Find(node, func(n ast.Node) bool {
 		if id, ok := n.(*ast.IdentifierNode); ok {
 			switch id.Value {
@@ -270,7 +269,9 @@ func extractUsedVars(prog *vm.Program) map[string]bool {
 				return false
 			}
 			vars[id.Value] = true
+			return false
 		}
+		extractRequestRuleVars(n, vars)
 		return false
 	})
 	return vars

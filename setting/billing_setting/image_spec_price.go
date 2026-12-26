@@ -39,7 +39,7 @@ func ImageSpecFromRequest(imageReq *dto.ImageRequest) (resolution, quality strin
 	if raw, exists := imageReq.Extra["resolution"]; exists {
 		var value string
 		if err := common.Unmarshal(raw, &value); err == nil {
-			resolution = value
+			resolution = strings.TrimSpace(value)
 		}
 	}
 	if resolution != "" {
@@ -47,7 +47,7 @@ func ImageSpecFromRequest(imageReq *dto.ImageRequest) (resolution, quality strin
 	}
 	size := strings.ToLower(strings.TrimSpace(imageReq.Size))
 	switch size {
-	case "1k", "2k":
+	case "512px", "1k", "2k", "4k", "8k":
 		resolution = size
 	default:
 		parts := strings.Split(size, "x")
@@ -55,9 +55,14 @@ func ImageSpecFromRequest(imageReq *dto.ImageRequest) (resolution, quality strin
 			width, widthErr := strconv.Atoi(parts[0])
 			height, heightErr := strconv.Atoi(parts[1])
 			if widthErr == nil && heightErr == nil && width > 0 && height > 0 {
-				if max(width, height) >= 2048 {
+				switch longest := max(width, height); {
+				case longest >= 7680:
+					resolution = "8k"
+				case longest >= 3840:
+					resolution = "4k"
+				case longest >= 2048:
 					resolution = "2k"
-				} else {
+				default:
 					resolution = "1k"
 				}
 			}

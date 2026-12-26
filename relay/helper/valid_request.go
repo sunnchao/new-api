@@ -229,8 +229,18 @@ func GetAndValidOpenAIImageRequest(c *gin.Context, relayMode int) (*dto.ImageReq
 			}
 			imageRequest.Quality = formData.Get("quality")
 			imageRequest.Size = formData.Get("size")
+			if resolution := strings.TrimSpace(formData.Get("resolution")); resolution != "" {
+				encoded, err := common.Marshal(resolution)
+				if err != nil {
+					return nil, fmt.Errorf("invalid resolution value: %w", err)
+				}
+				imageRequest.Extra = map[string]json.RawMessage{"resolution": encoded}
+			}
 			if parameters := formData.Get("parameters"); parameters != "" {
-				imageRequest.Extra = map[string]json.RawMessage{"parameters": json.RawMessage(parameters)}
+				if imageRequest.Extra == nil {
+					imageRequest.Extra = make(map[string]json.RawMessage)
+				}
+				imageRequest.Extra["parameters"] = json.RawMessage(parameters)
 			}
 			if streamValue := strings.TrimSpace(formData.Get("stream")); streamValue != "" {
 				stream, err := strconv.ParseBool(streamValue)

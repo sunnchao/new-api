@@ -928,6 +928,11 @@ func TestConvertRequestOpenAIChatToGeminiImageConfig(t *testing.T) {
 			want:   `{"imageSize":"4K"}`,
 		},
 		{
+			name:   "top level 8K",
+			fields: `,"imageConfig":{"imageSize":"8K"}`,
+			want:   `{"imageSize":"8K"}`,
+		},
+		{
 			name:   "top level aspect ratio",
 			fields: `,"imageConfig":{"imageSize":"4K","aspectRatio":"16:9"}`,
 			want:   `{"imageSize":"4K","aspectRatio":"16:9"}`,
@@ -936,6 +941,11 @@ func TestConvertRequestOpenAIChatToGeminiImageConfig(t *testing.T) {
 			name:   "google extra body",
 			fields: `,"extra_body":{"google":{"image_config":{"image_size":"4K","aspect_ratio":"16:9"}}}`,
 			want:   `{"imageSize":"4K","aspectRatio":"16:9"}`,
+		},
+		{
+			name:   "google extra body 8K",
+			fields: `,"extra_body":{"google":{"image_config":{"image_size":"8K","aspect_ratio":"16:9"}}}`,
+			want:   `{"imageSize":"8K","aspectRatio":"16:9"}`,
 		},
 		{
 			name:   "google extra body takes precedence",

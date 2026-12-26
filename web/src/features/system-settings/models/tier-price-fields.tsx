@@ -114,6 +114,8 @@ function PriceField({
 
 type TierPriceFieldsProps = {
   imageCount?: boolean
+  onImageCountChange?: (enabled: boolean) => void
+  isMultiTier?: boolean
   billingUnit?: 'token' | 'request'
   fixedPrice?: string
   onBillingUnitChange?: (unit: 'token' | 'request') => void
@@ -212,9 +214,48 @@ export function TierPriceFields(props: TierPriceFieldsProps) {
     </Select>
   )
   if (props.billingUnit === 'request') {
+    const unitOptions = [
+      { value: 'request', label: t('Per request') },
+      { value: 'image', label: t('Per image (* image_count)') },
+    ]
     return (
-      <>
-        {billingControl}
+      <div className='space-y-3'>
+        <div className='flex flex-wrap items-end gap-3'>
+          {billingControl}
+          {props.onImageCountChange && (
+            <div className='space-y-1'>
+              <Label className='text-muted-foreground text-xs'>
+                {t('Charge unit')}
+              </Label>
+              <Select
+                items={unitOptions}
+                value={props.imageCount ? 'image' : 'request'}
+                onValueChange={(value) => {
+                  if (value === 'image' || value === 'request') {
+                    props.onImageCountChange?.(value === 'image')
+                  }
+                }}
+              >
+                <SelectTrigger
+                  aria-label={t('Charge unit')}
+                  size='sm'
+                  className='w-full sm:w-52'
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent alignItemWithTrigger={false}>
+                  <SelectGroup>
+                    {unitOptions.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+        </div>
         <PriceField
           currency={props.currency}
           label={
@@ -225,7 +266,18 @@ export function TierPriceFields(props: TierPriceFieldsProps) {
           hint={`${props.currency.symbol}/${props.imageCount ? t('image') : t('request')}`}
           invalid={props.invalidVariables?.includes('fixed')}
         />
-      </>
+        {props.imageCount && (
+          <p className='text-muted-foreground text-xs'>
+            {props.isMultiTier
+              ? t(
+                  'Per-image billing (* image_count) applies to the entire base expression, including all tiers. Suitable for image endpoints returning image counts, such as Gemini native.'
+                )
+              : t(
+                  'Multiplies the fixed price by the returned image count (* image_count). Suitable for Gemini native and OpenAI image endpoints.'
+                )}
+          </p>
+        )}
+      </div>
     )
   }
   return (

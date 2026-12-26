@@ -33,6 +33,7 @@ import {
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
+import { CopyButton } from '@/components/copy-button'
 import { sideDrawerContentClassName } from '@/components/drawer-layout'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -67,6 +68,7 @@ import {
   type ModelPricingPluginVariant,
 } from '@/features/model-pricing/api'
 import {
+  formatPricingAmount,
   getSitePricingCurrency,
   isValidPricingCurrency,
   USD_PRICING_CURRENCY,
@@ -80,7 +82,23 @@ import {
 import { PricingCurrencySelector } from '@/features/model-pricing/pricing-currency-selector'
 import { ENDPOINT_TYPES } from '@/features/pricing/constants'
 import { usePricingData } from '@/features/pricing/hooks/use-pricing-data'
-import { combineBillingExpr } from '@/features/pricing/lib/billing-expr'
+import {
+  MATCH_CONTAINS,
+  MATCH_EXISTS,
+  MATCH_GT,
+  MATCH_GTE,
+  MATCH_LT,
+  MATCH_LTE,
+  MATCH_RANGE,
+  REQUEST_PRICE_UNIT_IMAGE,
+  REQUEST_RULE_ACTION_FIXED,
+  SOURCE_HEADER,
+  SOURCE_TIME,
+  SOURCE_TOKEN_GROUP,
+  SOURCE_TOKENS,
+  combineBillingExpr,
+  tryParseRequestRuleExpr,
+} from '@/features/pricing/lib/billing-expr'
 import { pluginExpressionsEqual } from '@/features/pricing/lib/plugin-pricing'
 import {
   createDefaultTaskVisualConfig,
@@ -858,6 +876,7 @@ export const ModelPricingEditorPanel = forwardRef<
         currency={currency}
         key={editorReloadToken}
         modelName={watchedValues.name}
+        availableGroups={availableGroups}
         supportsImages={pricingModel?.supported_endpoint_types?.includes(
           ENDPOINT_TYPES.IMAGE_GENERATION
         )}
@@ -867,6 +886,60 @@ export const ModelPricingEditorPanel = forwardRef<
         onRequestRuleExprChange={setRequestRuleExpr}
       />
     )
+
+  const parsedRequestRuleSummary = useMemo(() => {
+    if (pricingMode !== 'tiered_expr' || !requestRuleExpr.trim()) return []
+    const groups = tryParseRequestRuleExpr(requestRuleExpr)
+    if (!groups || groups.length === 0) return []
+    const modeSymbols: Record<string, string> = {
+      [MATCH_CONTAINS]: 'contains',
+      [MATCH_EXISTS]: 'exists',
+      [MATCH_GT]: '>',
+      [MATCH_GTE]: '>=',
+      [MATCH_LT]: '<',
+      [MATCH_LTE]: '<=',
+      [MATCH_RANGE]: 'range',
+    }
+    return groups.map((group, index) => {
+      const condText = group.conditions
+        .map((cond) => {
+          if (cond.source === SOURCE_TIME) {
+            return cond.mode === MATCH_RANGE
+              ? `${cond.timeFunc}(${cond.timezone}) ${cond.rangeStart}-${cond.rangeEnd}`
+              : `${cond.timeFunc}(${cond.timezone}) ${modeSymbols[cond.mode] ?? '='} ${cond.value}`
+          }
+          const op = modeSymbols[cond.mode] ?? '='
+          let target = cond.path
+          if (cond.source === SOURCE_TOKEN_GROUP) target = t('Token group')
+          else if (cond.source === SOURCE_HEADER) {
+            target = `header:${cond.path}`
+          } else if (cond.source === SOURCE_TOKENS) {
+            target = `tokens:${cond.path}`
+          }
+          return cond.mode === MATCH_EXISTS
+            ? `${target} ${t('Exists')}`
+            : `${target} ${op} ${cond.value}`
+        })
+        .join(' && ')
+      let actionText = `× ${group.multiplier || '?'}`
+      if (group.actionType === REQUEST_RULE_ACTION_FIXED) {
+        const unitLabel =
+          group.fixedPriceUnit === REQUEST_PRICE_UNIT_IMAGE
+            ? t('image')
+            : t('request')
+        const priceText = group.fixedPrice?.trim()
+          ? formatPricingAmount(group.fixedPrice, currency)
+          : '—'
+        actionText = `${priceText}/${unitLabel}`
+      }
+      return {
+        key: `${index}-${condText}-${actionText}`,
+        index: index + 1,
+        condText,
+        actionText,
+      }
+    })
+  }, [pricingMode, requestRuleExpr, currency, t])
 
   const showActions = Boolean(onSave)
 
@@ -1213,14 +1286,25 @@ export const ModelPricingEditorPanel = forwardRef<
                   {(pricingMode !== 'per-token' || effectivePreview) &&
                     previewRows.map((row) => (
                       <div key={row.key} className='grid gap-1 px-3 py-2.5'>
-                        <span className='text-muted-foreground text-xs'>
-                          {row.label}
-                        </span>
+                        <div className='flex items-center justify-between gap-2'>
+                          <span className='text-muted-foreground text-xs'>
+                            {row.label}
+                          </span>
+                          {row.key === 'expr' && row.value && (
+                            <CopyButton
+                              value={row.value}
+                              size='icon'
+                              className='size-6'
+                              iconClassName='size-3.5'
+                              tooltip={t('Copy expression')}
+                            />
+                          )}
+                        </div>
                         <span
                           className={cn(
                             'min-w-0 text-sm',
                             row.multiline
-                              ? 'font-mono text-xs leading-5 break-words whitespace-pre-wrap'
+                              ? 'max-h-36 overflow-y-auto font-mono text-xs leading-5 break-all whitespace-pre-wrap'
                               : 'truncate'
                           )}
                         >
@@ -1228,6 +1312,31 @@ export const ModelPricingEditorPanel = forwardRef<
                         </span>
                       </div>
                     ))}
+                  {parsedRequestRuleSummary.length > 0 && (
+                    <div className='grid gap-1.5 px-3 py-2.5'>
+                      <span className='text-muted-foreground text-xs'>
+                        {t('Request rules summary')}
+                      </span>
+                      <ul className='space-y-1'>
+                        {parsedRequestRuleSummary.map((item) => (
+                          <li
+                            key={item.key}
+                            className='bg-muted/40 flex flex-col gap-0.5 rounded px-2 py-1 text-xs'
+                          >
+                            <span className='text-muted-foreground break-all'>
+                              #{item.index} {item.condText}
+                            </span>
+                            <span className='font-mono font-medium'>
+                              → {item.actionText}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                      <span className='text-muted-foreground text-xs'>
+                        {t('Unmatched requests fall back to the base price.')}
+                      </span>
+                    </div>
+                  )}
                 </div>
               </aside>
             </div>

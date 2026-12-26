@@ -21,6 +21,12 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { USD_PRICING_CURRENCY } from '@/features/model-pricing/currency'
+import {
+  REQUEST_PRICE_UNIT_IMAGE,
+  REQUEST_RULE_ACTION_FIXED,
+  buildRequestRuleExpr,
+  combineBillingExpr,
+} from '@/features/pricing/lib/billing-expr'
 
 import { RequestSimulation } from '../request-simulation'
 import { TieredPricingEditor } from '../tiered-pricing-editor'
@@ -250,5 +256,131 @@ describe('request simulation', () => {
     )
     expect(onBillingExprChange).not.toHaveBeenCalled()
     expect(onRequestRuleExprChange).not.toHaveBeenCalled()
+  })
+
+  test('simulates apply_request_rules for token_group and Gemini resolution per-image pricing', async () => {
+    const user = userEvent.setup()
+    const tokenGroupExpr =
+      'apply_request_rules((tier("1", fixed(0.12))), "eyJ2ZXJzaW9uIjoxLCJncm91cHMiOlt7ImNvbmRpdGlvbnMiOlt7InNvdXJjZSI6InRva2VuX2dyb3VwIiwicGF0aCI6IiIsIm1vZGUiOiJlcSIsInZhbHVlIjoidG9rZW5fcGxhbiJ9XSwiYWN0aW9uX3R5cGUiOiJtdWx0aXBsaWVyIiwibXVsdGlwbGllciI6IjQiLCJmaXhlZF9wcmljZSI6IiJ9XX0=")'
+    const view = render(
+      <RequestSimulation
+        expression={tokenGroupExpr}
+        mode='token'
+        currency={USD_PRICING_CURRENCY}
+        availableGroups={['default', 'token_plan']}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'Request simulation' }))
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Simulated request cost: $0.12'
+    )
+    fireEvent.change(screen.getByRole('combobox', { name: 'Token group' }), {
+      target: { value: 'token_plan' },
+    })
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Simulated request cost: $0.48'
+    )
+
+    const rules = buildRequestRuleExpr([
+      {
+        conditions: [
+          {
+            source: 'param',
+            path: 'generationConfig.imageConfig.imageSize',
+            mode: 'eq',
+            value: '2K',
+          },
+        ],
+        actionType: REQUEST_RULE_ACTION_FIXED,
+        multiplier: '',
+        fixedPrice: '0.101',
+        fixedPriceUnit: REQUEST_PRICE_UNIT_IMAGE,
+      },
+      {
+        conditions: [
+          {
+            source: 'param',
+            path: 'generationConfig.imageConfig.imageSize',
+            mode: 'eq',
+            value: '8K',
+          },
+        ],
+        actionType: REQUEST_RULE_ACTION_FIXED,
+        multiplier: '',
+        fixedPrice: '0.226',
+        fixedPriceUnit: REQUEST_PRICE_UNIT_IMAGE,
+      },
+      {
+        conditions: [
+          {
+            source: 'param',
+            path: 'resolution',
+            mode: 'eq',
+            value: '8K',
+          },
+        ],
+        actionType: REQUEST_RULE_ACTION_FIXED,
+        multiplier: '',
+        fixedPrice: '0.20',
+        fixedPriceUnit: REQUEST_PRICE_UNIT_IMAGE,
+      },
+    ])
+    view.rerender(
+      <RequestSimulation
+        expression={combineBillingExpr(
+          'tier("base", p * 1.5 + c * 7.5 + img * 1.5 + img_o * 30)',
+          rules
+        )}
+        tokens={{ p: 1000000, c: 0, img: 0, img_o: 0 }}
+        mode='token'
+        currency={USD_PRICING_CURRENCY}
+      />
+    )
+    fireEvent.input(
+      screen.getByRole('textbox', { name: 'Simulated request body' }),
+      {
+        target: {
+          value: '{"generationConfig":{"imageConfig":{"imageSize":"2K"}}}',
+        },
+      }
+    )
+    fireEvent.change(
+      screen.getByRole('spinbutton', { name: 'Billable image count' }),
+      { target: { value: '3' } }
+    )
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Simulated request cost: $0.303'
+    )
+    expect(screen.getByRole('status')).toHaveTextContent('$0.101/image')
+
+    fireEvent.input(
+      screen.getByRole('textbox', { name: 'Simulated request body' }),
+      {
+        target: {
+          value: '{"generationConfig":{"imageConfig":{"imageSize":"8K"}}}',
+        },
+      }
+    )
+    fireEvent.change(
+      screen.getByRole('spinbutton', { name: 'Billable image count' }),
+      { target: { value: '2' } }
+    )
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Simulated request cost: $0.452'
+    )
+    expect(screen.getByRole('status')).toHaveTextContent('$0.226/image')
+
+    fireEvent.input(
+      screen.getByRole('textbox', { name: 'Simulated request body' }),
+      {
+        target: {
+          value: '{"resolution":"8K"}',
+        },
+      }
+    )
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Simulated request cost: $0.4'
+    )
+    expect(screen.getByRole('status')).toHaveTextContent('$0.2/image')
   })
 })

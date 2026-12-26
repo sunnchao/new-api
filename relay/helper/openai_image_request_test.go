@@ -113,6 +113,60 @@ func TestGetAndValidOpenAIImageRequestMultipartStream(t *testing.T) {
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "invalid stream value")
 	})
+
+	t.Run("multipart resolution and parameters survive into billing metadata for per-image and per-request modes", func(t *testing.T) {
+		var body bytes.Buffer
+		writer := multipart.NewWriter(&body)
+		require.NoError(t, writer.WriteField("model", "gpt-image-2"))
+		require.NoError(t, writer.WriteField("prompt", "secret prompt"))
+		require.NoError(t, writer.WriteField("n", "2"))
+		require.NoError(t, writer.WriteField("size", "7680x4320"))
+		require.NoError(t, writer.WriteField("quality", "high"))
+		require.NoError(t, writer.WriteField("resolution", " 8K "))
+		require.NoError(t, writer.WriteField("parameters", `{"prompt_extend":true}`))
+		part, err := writer.CreateFormFile("image", "input.png")
+		require.NoError(t, err)
+		_, err = part.Write([]byte("raw binary image"))
+		require.NoError(t, err)
+		require.NoError(t, writer.Close())
+
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/edits", &body)
+		c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+
+		req, err := GetAndValidOpenAIImageRequest(c, relayconstant.RelayModeImagesEdits)
+		require.NoError(t, err)
+		assert.Equal(t, `"8K"`, string(req.Extra["resolution"]))
+		assert.Equal(t, `{"prompt_extend":true}`, string(req.Extra["parameters"]))
+
+		info := &relaycommon.RelayInfo{Request: req}
+		perRequest, err := ResolveIncomingBillingExprRequestInput(c, info, true)
+		require.NoError(t, err)
+		assert.Nil(t, perRequest.ImageCount)
+		assert.JSONEq(t, `{"model":"gpt-image-2","n":2,"size":"7680x4320","quality":"high","resolution":"8K","parameters":{"prompt_extend":true}}`, string(perRequest.Body))
+		assert.NotContains(t, string(perRequest.Body), "raw binary image")
+		assert.NotContains(t, string(perRequest.Body), "secret prompt")
+
+		perImage, err := ResolveImageBillingRequestInput(c, info, billingexpr.RequestInput{})
+		require.NoError(t, err)
+		require.NotNil(t, perImage.ImageCount)
+		assert.Equal(t, 2, *perImage.ImageCount)
+		assert.JSONEq(t, `{"model":"gpt-image-2","n":2,"size":"7680x4320","quality":"high","resolution":"8K","parameters":{"prompt_extend":true}}`, string(perImage.Body))
+	})
+
+	t.Run("json generation keeps resolution and size in billing metadata", func(t *testing.T) {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", bytes.NewBufferString(`{"model":"gpt-image-2","prompt":"secret","n":2,"size":"8192x8192","quality":"high","resolution":"8K"}`))
+		c.Request.Header.Set("Content-Type", "application/json")
+
+		req, err := GetAndValidOpenAIImageRequest(c, relayconstant.RelayModeImagesGenerations)
+		require.NoError(t, err)
+		billing, err := ResolveImageBillingRequestInput(c, &relaycommon.RelayInfo{Request: req}, billingexpr.RequestInput{})
+		require.NoError(t, err)
+		require.NotNil(t, billing.ImageCount)
+		assert.Equal(t, 2, *billing.ImageCount)
+		assert.JSONEq(t, `{"model":"gpt-image-2","n":2,"size":"8192x8192","quality":"high","resolution":"8K"}`, string(billing.Body))
+	})
 }
 
 // Provider `parameters.n` is still bounded at ingress so a malformed multiplier

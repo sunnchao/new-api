@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Copy, Plus, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronUp, Copy, Plus, Trash2 } from 'lucide-react'
 import {
   memo,
   useCallback,
@@ -25,8 +25,8 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from 'react'
-import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -38,6 +38,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
+import { Combobox } from '@/components/ui/combobox'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -66,6 +67,8 @@ import {
   MATCH_LT,
   MATCH_LTE,
   MATCH_RANGE,
+  REQUEST_PRICE_UNIT_IMAGE,
+  REQUEST_PRICE_UNIT_REQUEST,
   REQUEST_RULE_ACTION_FIXED,
   REQUEST_RULE_ACTION_MULTIPLIER,
   SOURCE_HEADER,
@@ -83,6 +86,7 @@ import {
   tryParseRequestRuleExpr,
   type ParamHeaderCondition,
   type RequestCondition,
+  type RequestPriceUnit,
   type RequestRuleGroup,
   type TimeCondition,
   type TimeFunc,
@@ -105,7 +109,6 @@ import {
   buildEstimatorTokens,
   generateExprFromVisualConfig,
 } from '@/features/pricing/lib/tier-expr'
-import { getGroups } from '@/features/users/api'
 import { cn } from '@/lib/utils'
 
 import {
@@ -130,7 +133,7 @@ type PresetGroup = {
 
 const PRESET_GROUPS: PresetGroup[] = [
   {
-    group: 'Fixed price',
+    group: 'Flat token',
     presets: [
       { key: 'flat', label: 'Flat', expr: 'tier("base", p * 2 + c * 4)' },
       {
@@ -187,6 +190,165 @@ const PRESET_GROUPS: PresetGroup[] = [
         key: 'gemini-3-pro-image',
         label: 'Gemini 3 Pro Image',
         expr: 'tier("base", p * 2 + c * 12 + img_o * 120)',
+      },
+      {
+        key: 'gemini-image-per-image',
+        label: 'Gemini Image (per image)',
+        expr: 'tier("image", fixed(0.067)) * image_count',
+      },
+      {
+        key: 'gemini-image-resolution',
+        label: 'Gemini Image (512px/1K/2K/4K/8K)',
+        expr: 'tier("base", p * 1.5 + c * 7.5 + img * 1.5 + img_o * 30)',
+        requestRules: [
+          {
+            conditions: [
+              {
+                source: SOURCE_PARAM,
+                path: 'generationConfig.imageConfig.imageSize',
+                mode: MATCH_EQ,
+                value: '512px',
+              },
+            ],
+            actionType: REQUEST_RULE_ACTION_FIXED,
+            multiplier: '',
+            fixedPrice: '0.045',
+            fixedPriceUnit: REQUEST_PRICE_UNIT_IMAGE,
+          },
+          {
+            conditions: [
+              {
+                source: SOURCE_PARAM,
+                path: 'generationConfig.imageConfig.imageSize',
+                mode: MATCH_EQ,
+                value: '1K',
+              },
+            ],
+            actionType: REQUEST_RULE_ACTION_FIXED,
+            multiplier: '',
+            fixedPrice: '0.067',
+            fixedPriceUnit: REQUEST_PRICE_UNIT_IMAGE,
+          },
+          {
+            conditions: [
+              {
+                source: SOURCE_PARAM,
+                path: 'generationConfig.imageConfig.imageSize',
+                mode: MATCH_EQ,
+                value: '2K',
+              },
+            ],
+            actionType: REQUEST_RULE_ACTION_FIXED,
+            multiplier: '',
+            fixedPrice: '0.101',
+            fixedPriceUnit: REQUEST_PRICE_UNIT_IMAGE,
+          },
+          {
+            conditions: [
+              {
+                source: SOURCE_PARAM,
+                path: 'generationConfig.imageConfig.imageSize',
+                mode: MATCH_EQ,
+                value: '4K',
+              },
+            ],
+            actionType: REQUEST_RULE_ACTION_FIXED,
+            multiplier: '',
+            fixedPrice: '0.151',
+            fixedPriceUnit: REQUEST_PRICE_UNIT_IMAGE,
+          },
+          {
+            conditions: [
+              {
+                source: SOURCE_PARAM,
+                path: 'generationConfig.imageConfig.imageSize',
+                mode: MATCH_EQ,
+                value: '8K',
+              },
+            ],
+            actionType: REQUEST_RULE_ACTION_FIXED,
+            multiplier: '',
+            fixedPrice: '0.226',
+            fixedPriceUnit: REQUEST_PRICE_UNIT_IMAGE,
+          },
+        ],
+      },
+      {
+        key: 'openai-image-resolution',
+        label: 'OpenAI Image (resolution)',
+        expr: 'tier("image", fixed(0.04)) * image_count',
+        requestRules: [
+          {
+            conditions: [
+              {
+                source: SOURCE_PARAM,
+                path: 'resolution',
+                mode: MATCH_EQ,
+                value: '512px',
+              },
+            ],
+            actionType: REQUEST_RULE_ACTION_FIXED,
+            multiplier: '',
+            fixedPrice: '0.02',
+            fixedPriceUnit: REQUEST_PRICE_UNIT_IMAGE,
+          },
+          {
+            conditions: [
+              {
+                source: SOURCE_PARAM,
+                path: 'resolution',
+                mode: MATCH_EQ,
+                value: '1K',
+              },
+            ],
+            actionType: REQUEST_RULE_ACTION_FIXED,
+            multiplier: '',
+            fixedPrice: '0.04',
+            fixedPriceUnit: REQUEST_PRICE_UNIT_IMAGE,
+          },
+          {
+            conditions: [
+              {
+                source: SOURCE_PARAM,
+                path: 'resolution',
+                mode: MATCH_EQ,
+                value: '2K',
+              },
+            ],
+            actionType: REQUEST_RULE_ACTION_FIXED,
+            multiplier: '',
+            fixedPrice: '0.07',
+            fixedPriceUnit: REQUEST_PRICE_UNIT_IMAGE,
+          },
+          {
+            conditions: [
+              {
+                source: SOURCE_PARAM,
+                path: 'resolution',
+                mode: MATCH_EQ,
+                value: '4K',
+              },
+            ],
+            actionType: REQUEST_RULE_ACTION_FIXED,
+            multiplier: '',
+            fixedPrice: '0.12',
+            fixedPriceUnit: REQUEST_PRICE_UNIT_IMAGE,
+          },
+          {
+            conditions: [
+              {
+                source: SOURCE_PARAM,
+                path: 'resolution',
+                mode: MATCH_EQ,
+                value: '8K',
+              },
+            ],
+            actionType: REQUEST_RULE_ACTION_FIXED,
+            multiplier: '',
+            fixedPrice: '0.20',
+            fixedPriceUnit: REQUEST_PRICE_UNIT_IMAGE,
+          },
+        ],
       },
       {
         key: 'qwen3-omni-flash',
@@ -361,6 +523,69 @@ function RawExprEditor({ exprString, onChange }: RawExprEditorProps) {
 // Request rule condition row
 // ---------------------------------------------------------------------------
 
+const PARAM_PATH_SUGGESTIONS: ReadonlyArray<{
+  value: string
+  label: string
+}> = [
+  {
+    value: 'generationConfig.imageConfig.imageSize',
+    label: 'generationConfig.imageConfig.imageSize',
+  },
+  {
+    value: 'generationConfig.imageConfig.aspectRatio',
+    label: 'generationConfig.imageConfig.aspectRatio',
+  },
+  { value: 'resolution', label: 'resolution' },
+  { value: 'size', label: 'size' },
+  { value: 'quality', label: 'quality' },
+  { value: 'service_tier', label: 'service_tier' },
+]
+
+const HEADER_PATH_SUGGESTIONS: ReadonlyArray<{
+  value: string
+  label: string
+}> = [{ value: 'anthropic-beta', label: 'anthropic-beta' }]
+
+const PARAM_VALUE_SUGGESTIONS: Readonly<Record<string, readonly string[]>> = {
+  'generationConfig.imageConfig.imageSize': ['512px', '1K', '2K', '4K', '8K'],
+  'generationConfig.imageConfig.aspectRatio': [
+    '1:1',
+    '16:9',
+    '9:16',
+    '4:3',
+    '3:4',
+  ],
+  resolution: ['512px', '1K', '2K', '4K', '8K'],
+  size: [
+    '1024x1024',
+    '1024x1536',
+    '1536x1024',
+    '2048x2048',
+    '4096x4096',
+    '7680x4320',
+    '8192x8192',
+  ],
+  quality: ['low', 'medium', 'high', 'auto'],
+  service_tier: ['priority', 'flex', 'fast'],
+}
+
+const HEADER_VALUE_SUGGESTIONS: Readonly<Record<string, readonly string[]>> = {
+  'anthropic-beta': ['fast-mode-2026-02-01'],
+}
+
+const TOKEN_CONDITION_FIELDS = [
+  'len',
+  'p',
+  'c',
+  'cr',
+  'cc',
+  'cc1h',
+  'img',
+  'img_o',
+  'ai',
+  'ao',
+] as const
+
 type RuleConditionRowProps = {
   condition: RequestCondition
   tokenGroups: string[]
@@ -401,7 +626,8 @@ function RuleConditionRow({
   let sourceLabel = t('Time')
   if (condition.source === SOURCE_PARAM) sourceLabel = t('Body param')
   else if (condition.source === SOURCE_HEADER) sourceLabel = t('Header')
-  else if (condition.source === SOURCE_TOKEN_GROUP) sourceLabel = t('Token group')
+  else if (condition.source === SOURCE_TOKEN_GROUP)
+    sourceLabel = t('Token group')
   else if (condition.source === SOURCE_TOKENS) sourceLabel = t('Tokens')
 
   const handleSourceChange = (source: string) => {
@@ -415,8 +641,9 @@ function RuleConditionRow({
     ) {
       onChange({
         ...createEmptyCondition(),
-        source: source as 'param' | 'header' | 'token_group' | 'Tokens',
+        source,
         path: source === SOURCE_TOKENS ? 'len' : '',
+        mode: source === SOURCE_TOKENS ? MATCH_GTE : MATCH_EQ,
       })
     }
   }
@@ -484,105 +711,174 @@ function RuleConditionRow({
       !tokenGroups.includes(phCond.value)
         ? [phCond.value, ...tokenGroups]
         : tokenGroups
+    const pathOptions =
+      phCond.source === SOURCE_HEADER
+        ? HEADER_PATH_SUGGESTIONS
+        : PARAM_PATH_SUGGESTIONS
+    const valueSuggestions =
+      phCond.source === SOURCE_HEADER
+        ? (HEADER_VALUE_SUGGESTIONS[phCond.path.trim().toLowerCase()] ?? [])
+        : (PARAM_VALUE_SUGGESTIONS[phCond.path.trim()] ?? [])
+
+    let targetControl: ReactNode
+    if (phCond.source === SOURCE_TOKEN_GROUP) {
+      targetControl = (
+        <div className='text-muted-foreground min-w-44 flex-1 text-xs'>
+          {t('Matches the final token group used by the request')}
+        </div>
+      )
+    } else if (phCond.source === SOURCE_TOKENS) {
+      targetControl = (
+        <Select
+          items={TOKEN_CONDITION_FIELDS.map((field) => ({
+            value: field,
+            label: field,
+          }))}
+          value={phCond.path || 'len'}
+          onValueChange={(value) =>
+            value !== null && onChange({ ...phCond, path: value })
+          }
+        >
+          <SelectTrigger
+            aria-label={t('Token field')}
+            className='w-28'
+            size='sm'
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent alignItemWithTrigger={false}>
+            <SelectGroup>
+              {TOKEN_CONDITION_FIELDS.map((field) => (
+                <SelectItem key={field} value={field}>
+                  {field}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      )
+    } else {
+      targetControl = (
+        <div className='min-w-64 flex-1'>
+          <Combobox
+            aria-label={
+              phCond.source === SOURCE_HEADER
+                ? t('Header name')
+                : t('Parameter path')
+            }
+            options={pathOptions}
+            value={phCond.path}
+            allowCustomValue
+            openOnFocus={false}
+            onValueChange={(value) =>
+              value !== null && onChange({ ...phCond, path: value })
+            }
+            placeholder={
+              phCond.source === SOURCE_HEADER
+                ? 'X-Header-Name'
+                : 'generationConfig.imageConfig.imageSize'
+            }
+            className='w-full'
+          />
+        </div>
+      )
+    }
+
+    let valueControl: ReactNode = null
+    if (phCond.source === SOURCE_TOKEN_GROUP && phCond.mode !== MATCH_EXISTS) {
+      valueControl = (
+        <Select
+          items={tokenGroupOptions.map((group) => ({
+            value: group,
+            label: group,
+          }))}
+          value={phCond.value || undefined}
+          onValueChange={(value) =>
+            value !== null && onChange({ ...phCond, value })
+          }
+        >
+          <SelectTrigger className='w-44' size='sm'>
+            <SelectValue placeholder={t('Select group')} />
+          </SelectTrigger>
+          <SelectContent>
+            {tokenGroupOptions.map((group) => (
+              <SelectItem key={group} value={group}>
+                {group}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )
+    } else if (phCond.source === SOURCE_TOKENS) {
+      valueControl = (
+        <DraftNumberInput
+          min={0}
+          value={phCond.value}
+          onValueChange={(value) =>
+            onChange({ ...phCond, value: String(value) })
+          }
+          placeholder='200000'
+          className='w-32'
+        />
+      )
+    } else if (phCond.mode !== MATCH_EXISTS) {
+      if (valueSuggestions.length > 0 && phCond.mode === MATCH_EQ) {
+        valueControl = (
+          <Combobox
+            aria-label={t('Value')}
+            options={valueSuggestions.map((val) => ({
+              value: val,
+              label: val,
+            }))}
+            value={phCond.value}
+            allowCustomValue
+            onValueChange={(value) =>
+              value !== null && onChange({ ...phCond, value })
+            }
+            placeholder={t('Value')}
+            className='w-36'
+          />
+        )
+      } else {
+        valueControl = (
+          <Input
+            aria-label={t('Value')}
+            value={phCond.value}
+            onChange={(event) =>
+              onChange({ ...phCond, value: event.target.value })
+            }
+            placeholder={t('Value')}
+            className='w-44'
+          />
+        )
+      }
+    }
 
     return (
       <>
-        {phCond.source === SOURCE_TOKEN_GROUP ? (
-          <div className='text-muted-foreground min-w-44 flex-1 text-xs'>
-            {t('Matches the final token group used by the request')}
-          </div>
-        ) : phCond.source === SOURCE_TOKENS ? (
-          <Select
-              items={matchOptions.map((option) => ({
-                value: option.value,
-                label: getMatchLabel(option.value),
-              }))}
-              value={phCond.mode}
-              onValueChange={(v) => v !== null && handleModeChange(v)}
-          >
-            <SelectTrigger className='w-32' size='sm'>
-              <SelectValue>{getMatchLabel(phCond.mode)}</SelectValue>
-            </SelectTrigger>
-            <SelectContent alignItemWithTrigger={false}>
-              <SelectGroup>
-                {matchOptions.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {getMatchLabel(option.value)}
-                    </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        ) : (
-          <Input
-            value={phCond.path}
-            onChange={(event) =>
-              onChange({ ...phCond, path: event.target.value })
-            }
-            placeholder={
-              phCond.source === SOURCE_HEADER ? 'X-Header-Name' : 'service_tier'
-            }
-            className='w-44'
-          />
-        )}
-          <Select
-              items={matchOptions.map((option) => ({
-                value: option.value,
-                label: getMatchLabel(option.value),
-              }))}
-              value={phCond.mode}
-              onValueChange={(v) => v !== null && handleModeChange(v)}
-          >
+        {targetControl}
+        <Select
+          items={matchOptions.map((option) => ({
+            value: option.value,
+            label: getMatchLabel(option.value),
+          }))}
+          value={phCond.mode}
+          onValueChange={(v) => v !== null && handleModeChange(v)}
+        >
           <SelectTrigger className='w-32' size='sm'>
             <SelectValue>{getMatchLabel(phCond.mode)}</SelectValue>
           </SelectTrigger>
-            <SelectContent alignItemWithTrigger={false}>
-              <SelectGroup>
-                {matchOptions.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {getMatchLabel(option.value)}
-                    </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-        </Select>
-        {phCond.source === SOURCE_TOKEN_GROUP &&
-        phCond.mode !== MATCH_EXISTS ? (
-          <Select
-            value={phCond.value || undefined}
-            onValueChange={(value) => onChange({ ...phCond, value })}
-          >
-            <SelectTrigger className='w-44' size='sm'>
-              <SelectValue placeholder={t('Select group')} />
-            </SelectTrigger>
-            <SelectContent>
-              {tokenGroupOptions.map((group) => (
-                <SelectItem key={group} value={group}>
-                  {group}
+          <SelectContent alignItemWithTrigger={false}>
+            <SelectGroup>
+              {matchOptions.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {getMatchLabel(option.value)}
                 </SelectItem>
               ))}
-            </SelectContent>
-          </Select>
-        ) : phCond.source === SOURCE_TOKENS ? (
-          <DraftNumberInput
-            min={0}
-            value={phCond.value}
-            onValueChange={(value) => onChange({ ...phCond, value: String(value) })}
-            placeholder='200000'
-            className='w-32'
-          />
-        ) : (
-          phCond.mode !== MATCH_EXISTS && (
-            <Input
-              value={phCond.value}
-              onChange={(event) =>
-                onChange({ ...phCond, value: event.target.value })
-              }
-              placeholder={t('Value')}
-              className='w-44'
-            />
-          )
-        )}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+        {valueControl}
       </>
     )
   }
@@ -595,12 +891,16 @@ function RuleConditionRow({
           { value: SOURCE_HEADER, label: t('Header') },
           { value: SOURCE_TIME, label: t('Time') },
           { value: SOURCE_TOKEN_GROUP, label: t('Token group') },
-          { value: SOURCE_TOKENS, label: t('tokens') },
+          { value: SOURCE_TOKENS, label: t('Tokens') },
         ]}
         value={condition.source}
         onValueChange={(v) => v !== null && handleSourceChange(v)}
       >
-        <SelectTrigger className='w-28' size='sm'>
+        <SelectTrigger
+          aria-label={t('Condition source')}
+          className='w-28'
+          size='sm'
+        >
           <SelectValue>{sourceLabel}</SelectValue>
         </SelectTrigger>
         <SelectContent alignItemWithTrigger={false}>
@@ -608,7 +908,9 @@ function RuleConditionRow({
             <SelectItem value={SOURCE_PARAM}>{t('Body param')}</SelectItem>
             <SelectItem value={SOURCE_HEADER}>{t('Header')}</SelectItem>
             <SelectItem value={SOURCE_TIME}>{t('Time')}</SelectItem>
-            <SelectItem value={SOURCE_TOKEN_GROUP}>{t('Token group')}</SelectItem>
+            <SelectItem value={SOURCE_TOKEN_GROUP}>
+              {t('Token group')}
+            </SelectItem>
             <SelectItem value={SOURCE_TOKENS}>{t('Tokens')}</SelectItem>
           </SelectGroup>
         </SelectContent>
@@ -641,20 +943,49 @@ function RuleConditionRow({
 type RuleGroupCardProps = {
   group: RequestRuleGroup
   index: number
+  total: number
+  currency: PricingCurrency
   tokenGroups: string[]
   onChange: (next: RequestRuleGroup) => void
+  onMove?: (direction: -1 | 1) => void
   onRemove: () => void
 }
 
 function RuleGroupCard({
   group,
   index,
+  total,
+  currency,
   tokenGroups,
   onChange,
+  onMove,
   onRemove,
 }: RuleGroupCardProps) {
   const { t } = useTranslation()
   const actionType = group.actionType || REQUEST_RULE_ACTION_MULTIPLIER
+  const fixedPriceUnit: RequestPriceUnit =
+    group.fixedPriceUnit === REQUEST_PRICE_UNIT_IMAGE
+      ? REQUEST_PRICE_UNIT_IMAGE
+      : REQUEST_PRICE_UNIT_REQUEST
+  const actionItems = [
+    { value: REQUEST_RULE_ACTION_MULTIPLIER, label: t('Multiplier') },
+    { value: REQUEST_RULE_ACTION_FIXED, label: t('Fixed price') },
+  ]
+  const unitItems = [
+    { value: REQUEST_PRICE_UNIT_REQUEST, label: t('Per request') },
+    { value: REQUEST_PRICE_UNIT_IMAGE, label: t('Per image (* image_count)') },
+  ]
+  let summaryText = ''
+  if (actionType === REQUEST_RULE_ACTION_FIXED && group.fixedPrice?.trim()) {
+    const unitLabel =
+      fixedPriceUnit === REQUEST_PRICE_UNIT_IMAGE ? t('image') : t('request')
+    summaryText = `${formatPricingAmount(group.fixedPrice, currency)}/${unitLabel}`
+  } else if (
+    actionType === REQUEST_RULE_ACTION_MULTIPLIER &&
+    group.multiplier?.trim()
+  ) {
+    summaryText = `× ${group.multiplier}`
+  }
 
   const handleConditionChange = (
     conditionIndex: number,
@@ -675,7 +1006,8 @@ function RuleGroupCard({
     })
   }
 
-  const handleActionTypeChange = (value: string) => {
+  const handleActionTypeChange = (value: string | null) => {
+    if (!value) return
     const nextActionType =
       value === REQUEST_RULE_ACTION_FIXED
         ? REQUEST_RULE_ACTION_FIXED
@@ -691,23 +1023,58 @@ function RuleGroupCard({
         nextActionType === REQUEST_RULE_ACTION_FIXED
           ? group.fixedPrice || ''
           : '',
+      fixedPriceUnit:
+        nextActionType === REQUEST_RULE_ACTION_FIXED
+          ? group.fixedPriceUnit
+          : undefined,
     })
   }
 
   return (
     <div className='bg-muted/30 space-y-3 rounded-md border p-3'>
-      <div className='flex items-center justify-between gap-2'>
-        <Badge variant='outline'>
-          {t('Rule group')} #{index + 1}
-        </Badge>
-        <Button
-          variant='ghost'
-          size='icon'
-          onClick={onRemove}
-          aria-label={t('Remove rule group')}
-        >
-          <Trash2 className='text-destructive h-4 w-4' />
-        </Button>
+      <div className='flex flex-wrap items-center justify-between gap-2'>
+        <div className='flex flex-wrap items-center gap-2'>
+          <Badge variant='outline'>
+            {t('Rule group')} #{index + 1}
+          </Badge>
+          {summaryText && (
+            <Badge variant='secondary' className='font-mono text-xs'>
+              {summaryText}
+            </Badge>
+          )}
+        </div>
+        <div className='flex items-center gap-1'>
+          {total > 1 && onMove && (
+            <>
+              <Button
+                variant='ghost'
+                size='icon'
+                disabled={index === 0}
+                onClick={() => onMove(-1)}
+                aria-label={t('Move rule up')}
+              >
+                <ChevronUp className='h-4 w-4' />
+              </Button>
+              <Button
+                variant='ghost'
+                size='icon'
+                disabled={index === total - 1}
+                onClick={() => onMove(1)}
+                aria-label={t('Move rule down')}
+              >
+                <ChevronDown className='h-4 w-4' />
+              </Button>
+            </>
+          )}
+          <Button
+            variant='ghost'
+            size='icon'
+            onClick={onRemove}
+            aria-label={t('Remove rule group')}
+          >
+            <Trash2 className='text-destructive h-4 w-4' />
+          </Button>
+        </div>
       </div>
 
       <div className='space-y-2'>
@@ -751,24 +1118,27 @@ function RuleGroupCard({
       <div className='flex flex-wrap items-center gap-2'>
         <Label className='text-xs'>{t('Action')}</Label>
         <Select
-          value={group.actionType || REQUEST_RULE_ACTION_MULTIPLIER}
+          items={actionItems}
+          value={actionType}
           onValueChange={handleActionTypeChange}
         >
-          <SelectTrigger className='w-36' size='sm'>
+          <SelectTrigger aria-label={t('Action')} className='w-36' size='sm'>
             <SelectValue />
           </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={REQUEST_RULE_ACTION_MULTIPLIER}>
-              {t('Multiplier')}
-            </SelectItem>
-            <SelectItem value={REQUEST_RULE_ACTION_FIXED}>
-              {t('Fixed price')}
-            </SelectItem>
+          <SelectContent alignItemWithTrigger={false}>
+            <SelectGroup>
+              {actionItems.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {item.label}
+                </SelectItem>
+              ))}
+            </SelectGroup>
           </SelectContent>
         </Select>
         {actionType === REQUEST_RULE_ACTION_FIXED ? (
           <>
             <Input
+              aria-label={t('Fixed price')}
               type='number'
               min={0}
               step={0.000001}
@@ -776,23 +1146,58 @@ function RuleGroupCard({
               onChange={(event) =>
                 onChange({ ...group, fixedPrice: event.target.value })
               }
-              className='w-32'
-              placeholder='0.2'
+              className='w-28'
+              placeholder='0.067'
             />
-            <span className='text-muted-foreground text-xs'>
-              {t('Final cost = fixed price per request when conditions match')}
+            <Select
+              items={unitItems}
+              value={fixedPriceUnit}
+              onValueChange={(value) => {
+                if (
+                  value === REQUEST_PRICE_UNIT_IMAGE ||
+                  value === REQUEST_PRICE_UNIT_REQUEST
+                ) {
+                  onChange({ ...group, fixedPriceUnit: value })
+                }
+              }}
+            >
+              <SelectTrigger
+                aria-label={t('Charge unit')}
+                className='w-48'
+                size='sm'
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {unitItems.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            <span className='text-muted-foreground w-full text-xs'>
+              {fixedPriceUnit === REQUEST_PRICE_UNIT_IMAGE
+                ? t(
+                    'Final cost = fixed price (USD) × image count when conditions match (for endpoints returning image count, such as Gemini native).'
+                  )
+                : t(
+                    'Final cost = fixed price (USD) per request when conditions match'
+                  )}
             </span>
           </>
         ) : (
           <>
             <DraftNumberInput
-                min={0}
-                value={group.multiplier}
-                onValueChange={(value) =>
-                    onChange({ ...group, multiplier: String(value) })
-                }
-                className='w-32'
-                placeholder='1.0'
+              min={0}
+              value={group.multiplier}
+              onValueChange={(value) =>
+                onChange({ ...group, multiplier: String(value) })
+              }
+              className='w-32'
+              placeholder='1.0'
             />
             <span className='text-muted-foreground text-xs'>
               {t('Final cost = base × multiplier when conditions match')}
@@ -815,8 +1220,8 @@ type PresetSectionProps = {
 function PresetSection({ applyPreset }: PresetSectionProps) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
-  const visible = expanded ? PRESET_GROUPS : PRESET_GROUPS.slice(0, 2)
-  const hasMore = PRESET_GROUPS.length > 2
+  const visible = expanded ? PRESET_GROUPS : PRESET_GROUPS.slice(0, 3)
+  const hasMore = PRESET_GROUPS.length > 3
 
   return (
     <div className='space-y-2'>
@@ -850,7 +1255,7 @@ function PresetSection({ applyPreset }: PresetSectionProps) {
                 className='h-7 text-xs'
                 onClick={() => applyPreset(preset)}
               >
-                {preset.label}
+                {t(preset.label)}
               </Button>
             ))}
           </div>
@@ -869,6 +1274,7 @@ type EstimatorProps = {
   currency: PricingCurrency
   effectiveExpr: string
   fullExpr: string
+  availableGroups?: string[]
 }
 
 function CostEstimator({
@@ -876,6 +1282,7 @@ function CostEstimator({
   effectiveExpr,
   fullExpr,
   currency,
+  availableGroups,
 }: EstimatorProps) {
   const { t } = useTranslation()
   const inputId = useId()
@@ -1039,6 +1446,15 @@ function CostEstimator({
             ) {
               return null
             }
+            if (
+              variable.group === 'media' &&
+              !usedVariables.has(variable.key)
+            ) {
+              return null
+            }
+            if (variable.key === 'img_cr' && !usedVariables.has('img_cr')) {
+              return null
+            }
             const stateKey = variable.field.replace(
               'Price',
               'Tokens'
@@ -1098,6 +1514,7 @@ function CostEstimator({
         expression={fullExpr}
         tokens={tokens}
         currency={currency}
+        availableGroups={availableGroups}
         mode='token'
       />
     </div>
@@ -1263,6 +1680,7 @@ export type TieredPricingEditorProps = {
   currency?: PricingCurrency
   modelName?: string
   supportsImages?: boolean
+  availableGroups?: string[]
   billingExpr: string
   requestRuleExpr: string
   onBillingExprChange: (next: string) => void
@@ -1281,6 +1699,7 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
   currency = USD_PRICING_CURRENCY,
   modelName,
   supportsImages,
+  availableGroups = [],
   billingExpr: currentExpr,
   requestRuleExpr: currentRequestRuleExpr,
   onBillingExprChange,
@@ -1303,15 +1722,7 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
     RequestRuleGroup[]
   >(() => tryParseRequestRuleExpr(currentRequestRuleExpr) || [])
   const loadedModel = useRef(modelName)
-  const { data: groupsData } = useQuery({
-    queryKey: ['request-rule-token-groups'],
-    queryFn: getGroups,
-    staleTime: 5 * 60 * 1000,
-  })
-  const tokenGroups = useMemo(
-      () => (groupsData?.success && groupsData.data ? groupsData.data : []),
-      [groupsData]
-  )
+  const tokenGroups = availableGroups
   useEffect(() => {
     if (loadedModel.current === modelName) return
     loadedModel.current = modelName
@@ -1491,7 +1902,7 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
               </h4>
               <p className='text-muted-foreground text-xs'>
                 {t(
-                  'When conditions match, apply a multiplier or replace the base price with a fixed per-request charge. Multiple matching multipliers multiply together.'
+                  'Rules are evaluated top to bottom. The first matching fixed-price rule replaces the base price; unmatched requests fall back to the base price; matching multipliers multiply together.'
                 )}
               </p>
             </div>
@@ -1512,10 +1923,25 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
                     key={groupIndex}
                     group={group}
                     index={groupIndex}
+                    total={requestRuleGroups.length}
+                    currency={currency}
                     tokenGroups={tokenGroups}
                     onChange={(next) => {
                       const updated = [...requestRuleGroups]
                       updated[groupIndex] = next
+                      handleRuleGroupsChange(updated)
+                    }}
+                    onMove={(direction) => {
+                      const targetIndex = groupIndex + direction
+                      if (
+                        targetIndex < 0 ||
+                        targetIndex >= requestRuleGroups.length
+                      ) {
+                        return
+                      }
+                      const updated = [...requestRuleGroups]
+                      const [moved] = updated.splice(groupIndex, 1)
+                      updated.splice(targetIndex, 0, moved)
                       handleRuleGroupsChange(updated)
                     }}
                     onRemove={() =>
@@ -1551,9 +1977,15 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
         fullExpr={
           editorMode === 'raw'
             ? rawExpr
-            : combineBillingExpr(effectiveExpr, ruleExpr)
+            : combineBillingExpr(
+                effectiveExpr,
+                canUseVisualRules && requestRuleGroups.length > 0
+                  ? buildRequestRuleExpr(requestRuleGroups)
+                  : ruleExpr
+              )
         }
         currency={currency}
+        availableGroups={tokenGroups}
       />
     </div>
   )

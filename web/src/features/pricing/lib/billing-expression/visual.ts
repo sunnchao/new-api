@@ -482,13 +482,6 @@ export function serializeVisualBillingDocument(
 ): VisualBillingSerialization {
   const issues: VisualBillingIssue[] = []
   let body = writeVisualPricing(document.root, document.source, issues)
-  if (
-    document.imageCount &&
-    document.root.kind === 'branch' &&
-    document.root.origin?.kind !== 'conditional'
-  ) {
-    body = `(${body})`
-  }
   if (issues.length > 0) return { ok: false, issues }
   const original = compileBillingExpression(document.source)
   if (original.status !== 'ready') {
@@ -503,25 +496,31 @@ export function serializeVisualBillingDocument(
       ],
     }
   }
-  const pricingOrigin = document.imageCount
-    ? imageCountPricingRoot(original.ast)
-    : original.ast
-  if (!pricingOrigin) {
-    return {
-      ok: false,
-      issues: [
-        {
-          id: document.root.id,
-          message:
-            'This expression cannot be edited visually without losing information.',
-        },
-      ],
-    }
+  const originalPricing = imageCountPricingRoot(original.ast)
+  const originallyHasImageCount = originalPricing !== null
+  const wantsImageCount = Boolean(document.imageCount)
+  if (
+    wantsImageCount &&
+    document.root.kind === 'branch' &&
+    (!originallyHasImageCount || document.root.origin?.kind !== 'conditional')
+  ) {
+    body = `(${body})`
   }
-  const source =
-    document.source.slice(0, pricingOrigin.start) +
-    body +
-    document.source.slice(pricingOrigin.end)
+  let source: string
+  if (wantsImageCount === originallyHasImageCount) {
+    const pricingOrigin = originalPricing ?? original.ast
+    source =
+      document.source.slice(0, pricingOrigin.start) +
+      body +
+      document.source.slice(pricingOrigin.end)
+  } else if (wantsImageCount) {
+    source = `${document.source.slice(0, original.ast.start)}${body} * image_count${document.source.slice(original.ast.end)}`
+  } else {
+    source =
+      document.source.slice(0, original.ast.start) +
+      body +
+      document.source.slice(original.ast.end)
+  }
   if (compileBillingExpression(source).status !== 'ready') {
     return {
       ok: false,

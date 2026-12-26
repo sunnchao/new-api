@@ -58,6 +58,8 @@ import { VisualConditionTree } from './visual-condition-tree'
 type PricingNodeProps = {
   modelName?: string
   imageCount?: boolean
+  onImageCountChange?: (enabled: boolean) => void
+  isMultiTier?: boolean
   showImageRequestHint?: boolean
   node: VisualPricingNode
   source: string
@@ -121,6 +123,8 @@ function PricingTierFields(
         cacheMode={props.cacheMode}
         onCacheModeChange={props.onCacheModeChange}
         imageCount={props.imageCount}
+        onImageCountChange={props.onImageCountChange}
+        isMultiTier={props.isMultiTier}
         currency={props.currency}
         billingUnit={node.billingUnit}
         fixedPrice={node.fixedPrice}
@@ -446,6 +450,10 @@ export function VisualBillingDocumentEditor(props: {
       <PricingRuleList
         modelName={props.modelName}
         imageCount={props.document.imageCount}
+        onImageCountChange={(imageCount) =>
+          props.onChange({ ...props.document, imageCount })
+        }
+        isMultiTier={props.document.root.kind === 'branch'}
         showImageRequestHint={props.showImageRequestHint}
         node={props.document.root}
         prefix=''

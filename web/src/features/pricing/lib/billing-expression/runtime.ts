@@ -182,6 +182,7 @@ class BillingRuntime {
   matchedTier = ''
   billingUnit: 'token' | 'request' = 'token'
   fixedPrice?: number
+  imageCount?: number
   private readonly now: Date
   private readonly timeValues = new Map<string, Record<TimeFunction, number>>()
   private readonly headers = new Map<string, string>()
@@ -434,6 +435,11 @@ class BillingRuntime {
         this.matchedTier = name
         return { value }
       }
+      case 'apply_request_rules': {
+        const base = this.numeric(args[0]).value
+        const payload = this.string(args[1])
+        return { value: this.applyRequestRules(base, payload) }
+      }
       case 'param': {
         const path = this.string(args[0])
         if (!this.context.request) {
@@ -517,6 +523,338 @@ class BillingRuntime {
     }
     return { value: values[node.name as TimeFunction], integer: true }
   }
+
+  private applyRequestRules(baseCost: number, payload: string): number {
+    const trimmed = payload.trim()
+    if (!trimmed) return baseCost
+    let parsed: {
+      groups?: Array<{
+        conditions?: Array<{
+          source?: string
+          path?: string
+          mode?: string
+          value?: string
+          timeFunc?: string
+          timezone?: string
+          rangeStart?: string
+          rangeEnd?: string
+        }>
+        action_type?: string
+        multiplier?: string
+        fixed_price?: string
+        fixed_price_unit?: string
+      }>
+    }
+    try {
+      const binary = atob(trimmed)
+      const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0))
+      const decoded = new TextDecoder().decode(bytes)
+      parsed = JSON.parse(decoded) as typeof parsed
+    } catch {
+      throw new BillingExpressionError({
+        code: 'syntax',
+        detail: 'invalid request pricing rules',
+      })
+    }
+    if (!Array.isArray(parsed.groups) || parsed.groups.length === 0) {
+      return baseCost
+    }
+
+    let finalCost = baseCost
+    let multiplier = 1
+    let fixedIndex = -1
+
+    for (const [index, group] of parsed.groups.entries()) {
+      const conditions = Array.isArray(group.conditions) ? group.conditions : []
+      if (conditions.length === 0) continue
+
+      let matched = true
+      const condParts: string[] = []
+      for (const cond of conditions) {
+        const source = (cond.source ?? '').trim()
+        const path = (cond.path ?? '').trim()
+        const mode = (cond.mode ?? 'eq').trim()
+        const rawVal = (cond.value ?? '').trim()
+        condParts.push(formatRequestRuleCond(source, path, mode, rawVal, cond))
+        if (!matched) continue
+        if (
+          !this.matchesRequestRuleCondition(source, path, mode, rawVal, cond)
+        ) {
+          matched = false
+        }
+      }
+
+      const actionType = (group.action_type ?? '').trim() || 'multiplier'
+      if (actionType === 'fixed') {
+        const price = Number((group.fixed_price ?? '').trim())
+        if (!Number.isFinite(price) || price < 0) {
+          throw new BillingExpressionError({
+            code: 'number',
+            detail: `invalid fixed price in request rule ${index + 1}`,
+          })
+        }
+        const ruleUnit = (group.fixed_price_unit ?? '').trim()
+        if (ruleUnit !== '' && ruleUnit !== 'request' && ruleUnit !== 'image') {
+          throw new BillingExpressionError({
+            code: 'syntax',
+            detail: `unsupported fixed price unit ${ruleUnit}`,
+          })
+        }
+        const displayUnit: 'request' | 'image' =
+          ruleUnit === 'image' ? 'image' : 'request'
+        this.requestRules.push({
+          cond: condParts.join(' && '),
+          multiplier: 1,
+          matched: matched && fixedIndex < 0,
+          fixedPrice: price,
+          fixedPriceUnit: displayUnit,
+        })
+        if (!matched || fixedIndex >= 0) continue
+        let priceCount = 1
+        if (ruleUnit === 'image') {
+          priceCount = this.context.imageCount ?? 1
+          if (
+            !Number.isInteger(priceCount) ||
+            priceCount < 1 ||
+            priceCount > 128
+          ) {
+            throw new BillingExpressionError({
+              code: 'number',
+              detail: 'image_count must be between 1 and 128',
+            })
+          }
+          this.imageCount = priceCount
+        } else if (ruleUnit === 'request') {
+          this.imageCount = undefined
+        }
+        finalCost = price * 1_000_000 * priceCount
+        if (!Number.isFinite(finalCost)) {
+          throw new BillingExpressionError({
+            code: 'number',
+            detail: `fixed price in request rule ${index + 1} exceeds the supported range`,
+          })
+        }
+        this.billingUnit = 'request'
+        this.fixedPrice = price
+        fixedIndex = index
+      } else if (actionType === 'multiplier') {
+        const rawMult = (group.multiplier ?? '').trim()
+        const factor = rawMult === '' ? Number.NaN : Number(rawMult)
+        if (!Number.isFinite(factor)) {
+          throw new BillingExpressionError({
+            code: 'number',
+            detail: `invalid multiplier in request rule ${index + 1}`,
+          })
+        }
+        this.requestRules.push({
+          cond: condParts.join(' && '),
+          multiplier: factor,
+          matched,
+        })
+        if (matched) multiplier *= factor
+      } else {
+        throw new BillingExpressionError({
+          code: 'syntax',
+          detail: `unsupported request rule action ${actionType}`,
+        })
+      }
+    }
+
+    finalCost *= multiplier
+    if (fixedIndex >= 0) {
+      this.matchedTier = `request_fixed_${fixedIndex + 1}`
+    }
+    return finalCost
+  }
+
+  private matchesRequestRuleCondition(
+    source: string,
+    path: string,
+    mode: string,
+    rawVal: string,
+    cond: {
+      timeFunc?: string
+      timezone?: string
+      rangeStart?: string
+      rangeEnd?: string
+    }
+  ): boolean {
+    if (source === 'time') {
+      const timeFunc = (cond.timeFunc ?? 'hour').trim() || 'hour'
+      const values = timeInBillingZone(this.now, cond.timezone ?? '')
+      if (!(timeFunc in values)) {
+        throw new BillingExpressionError({
+          code: 'unsupported',
+          detail: timeFunc,
+        })
+      }
+      const current = values[timeFunc as TimeFunction]
+      if (mode === 'range') {
+        const start = Number((cond.rangeStart ?? '').trim())
+        const end = Number((cond.rangeEnd ?? '').trim())
+        if (!Number.isFinite(start) || !Number.isFinite(end)) {
+          throw new BillingExpressionError({
+            code: 'number',
+            detail: `invalid time range for ${timeFunc}`,
+          })
+        }
+        return current >= start || current < end
+      }
+      const target = Number(rawVal)
+      if (!Number.isFinite(target)) {
+        throw new BillingExpressionError({
+          code: 'number',
+          detail: `invalid time condition value for ${timeFunc}`,
+        })
+      }
+      return compareNumericRule(current, target, mode)
+    }
+    if (source === 'header') {
+      if (!this.context.request) {
+        throw new BillingExpressionError({
+          code: 'missing_context',
+          detail: 'request headers',
+        })
+      }
+      return matchStringRule(
+        this.headers.get(path.toLowerCase()) ?? '',
+        mode,
+        rawVal
+      )
+    }
+    if (source === 'token_group') {
+      return matchStringRule((this.context.group ?? '').trim(), mode, rawVal)
+    }
+    if (source === 'tokens') {
+      const tokenVal =
+        this.context.tokens?.[path as keyof typeof this.context.tokens] ?? 0
+      const target = Number(rawVal)
+      if (!Number.isFinite(target)) {
+        throw new BillingExpressionError({
+          code: 'number',
+          detail: `invalid token condition value for ${path}`,
+        })
+      }
+      return compareNumericRule(tokenVal, target, mode)
+    }
+    if (!this.context.request) {
+      throw new BillingExpressionError({
+        code: 'missing_context',
+        detail: 'request body',
+      })
+    }
+    if (!path) return false
+    const value = readRequestPath(this.context.request.body, path)
+    if (mode === 'exists') return value !== null
+    if (mode === 'contains') {
+      return value !== null && billingString(value).includes(rawVal)
+    }
+    if (mode === 'gt' || mode === 'gte' || mode === 'lt' || mode === 'lte') {
+      if (value === null) return false
+      const target = Number(rawVal)
+      if (!Number.isFinite(target)) {
+        throw new BillingExpressionError({
+          code: 'number',
+          detail: `invalid numeric request rule value for ${path}`,
+        })
+      }
+      return compareNumericRule(Number(value), target, mode)
+    }
+    if (value === null) return false
+    const lower = rawVal.toLowerCase()
+    if (lower === 'true') return value === true
+    if (lower === 'false') return value === false
+    if (rawVal !== '' && Number.isFinite(Number(rawVal))) {
+      return Number(value) === Number(rawVal)
+    }
+    return billingString(value) === rawVal
+  }
+}
+
+function compareNumericRule(
+  left: number,
+  right: number,
+  mode: string
+): boolean {
+  if (mode === 'gt') return left > right
+  if (mode === 'gte') return left >= right
+  if (mode === 'lt') return left < right
+  if (mode === 'lte') return left <= right
+  return left === right
+}
+
+function matchStringRule(
+  source: string,
+  mode: string,
+  target: string
+): boolean {
+  const normalized = source.trim()
+  if (mode === 'exists') return normalized !== ''
+  if (mode === 'contains') return target !== '' && normalized.includes(target)
+  return normalized === target
+}
+
+function formatRequestRuleCond(
+  source: string,
+  path: string,
+  mode: string,
+  rawVal: string,
+  cond: {
+    timeFunc?: string
+    timezone?: string
+    rangeStart?: string
+    rangeEnd?: string
+  }
+): string {
+  if (source === 'time') {
+    const fn = `${(cond.timeFunc ?? 'hour').trim() || 'hour'}(${JSON.stringify(cond.timezone ?? '')})`
+    if (mode === 'range') {
+      return `${fn} >= ${cond.rangeStart ?? ''} || ${fn} < ${cond.rangeEnd ?? ''}`
+    }
+    const opMap: Record<string, string> = {
+      eq: '==',
+      gte: '>=',
+      lt: '<',
+      gt: '>',
+      lte: '<=',
+    }
+    return `${fn} ${opMap[mode] ?? '=='} ${rawVal}`
+  }
+  if (source === 'token_group') {
+    if (mode === 'exists') return 'token_group != ""'
+    if (mode === 'contains') {
+      return `has(token_group, ${JSON.stringify(rawVal)})`
+    }
+    return `token_group == ${JSON.stringify(rawVal)}`
+  }
+  if (source === 'tokens') {
+    const opMap: Record<string, string> = {
+      eq: '==',
+      gt: '>',
+      gte: '>=',
+      lt: '<',
+      lte: '<=',
+    }
+    return `${path} ${opMap[mode] ?? '=='} ${rawVal}`
+  }
+  const accessor =
+    source === 'header'
+      ? `header(${JSON.stringify(path)})`
+      : `param(${JSON.stringify(path)})`
+  if (mode === 'exists') {
+    return source === 'header' ? `${accessor} != ""` : `${accessor} != nil`
+  }
+  if (mode === 'contains') return `has(${accessor}, ${JSON.stringify(rawVal)})`
+  const opMap: Record<string, string> = {
+    eq: '==',
+    gt: '>',
+    gte: '>=',
+    lt: '<',
+    lte: '<=',
+  }
+  const literal =
+    rawVal === 'true' || rawVal === 'false' ? rawVal : JSON.stringify(rawVal)
+  return `${accessor} ${opMap[mode] ?? '=='} ${literal}`
 }
 
 /** Also used by display adapters to resolve only known, time-dependent conditions. */
@@ -556,12 +894,14 @@ export function evaluateBillingExpression(
         detail: 'billing result',
       })
     }
+    const hasImageCount =
+      compiled.variables.has('image_count') || runtime.imageCount !== undefined
     return {
       status: 'success',
       cost: result,
       billingUnit: runtime.billingUnit,
-      ...(compiled.variables.has('image_count')
-        ? { imageCount: context.imageCount ?? 1 }
+      ...(hasImageCount
+        ? { imageCount: runtime.imageCount ?? context.imageCount ?? 1 }
         : {}),
       ...(runtime.fixedPrice !== undefined
         ? { fixedPrice: runtime.fixedPrice }

@@ -24,8 +24,13 @@ import zh from '@/i18n/locales/zh.json'
 
 import contract from '../../../../../../pkg/billingexpr/testdata/frontend_simulation.json'
 import {
+  REQUEST_PRICE_UNIT_IMAGE,
+  REQUEST_PRICE_UNIT_REQUEST,
+  REQUEST_RULE_ACTION_FIXED,
+  buildRequestRuleExpr,
   combineBillingExpr,
   splitBillingExprAndRequestRules,
+  tryParseRequestRuleExpr,
 } from '../billing-expr'
 import { formatBillingCondition } from '../billing-expression/condition-display'
 import { readTokenTierChain } from '../billing-expression/display'
@@ -663,5 +668,204 @@ describe('visual billing document', () => {
         'hour("UTC") > 9 ? max(p * 2, 1) : tier("off", p * 1)'
       )
     ).toBeNull()
+  })
+
+  test('toggles image_count multiplication on single and multi-tier expressions without corrupting source', () => {
+    const single = parseVisualBillingDocument('tier("image", fixed(0.067))')
+    assert(single)
+    const wrapped = serializeVisualBillingDocument({
+      ...single,
+      imageCount: true,
+    })
+    expect(wrapped).toEqual({
+      ok: true,
+      source: 'tier("image", fixed(0.067)) * image_count',
+    })
+    assert(wrapped.ok)
+    const reparsed = parseVisualBillingDocument(wrapped.source)
+    assert(reparsed)
+    expect(reparsed.imageCount).toBe(true)
+    expect(
+      serializeVisualBillingDocument({ ...reparsed, imageCount: false })
+    ).toEqual({
+      ok: true,
+      source: 'tier("image", fixed(0.067))',
+    })
+
+    const multi = parseVisualBillingDocument(
+      'len <= 1000 ? tier("short", fixed(0.04)) : tier("long", fixed(0.08))'
+    )
+    assert(multi)
+    const multiWrapped = serializeVisualBillingDocument({
+      ...multi,
+      imageCount: true,
+    })
+    expect(multiWrapped).toEqual({
+      ok: true,
+      source:
+        '(len <= 1000 ? tier("short", fixed(0.04)) : tier("long", fixed(0.08))) * image_count',
+    })
+  })
+})
+
+describe('apply_request_rules browser simulation and serialization', () => {
+  const geminiBanana3c =
+    'apply_request_rules((tier("1", fixed(0.12))), "eyJ2ZXJzaW9uIjoxLCJncm91cHMiOlt7ImNvbmRpdGlvbnMiOlt7InNvdXJjZSI6InRva2VuX2dyb3VwIiwicGF0aCI6IiIsIm1vZGUiOiJlcSIsInZhbHVlIjoidG9rZW5fcGxhbiJ9XSwiYWN0aW9uX3R5cGUiOiJtdWx0aXBsaWVyIiwibXVsdGlwbGllciI6IjQiLCJmaXhlZF9wcmljZSI6IiJ9XX0=")'
+
+  test('evaluates existing gemini-nano-banana-3-c expression and preserves payload', () => {
+    const split = splitBillingExprAndRequestRules(geminiBanana3c)
+    const groups = tryParseRequestRuleExpr(split.requestRuleExpr)
+    assert(groups)
+    expect(buildRequestRuleExpr(groups)).toBe(split.requestRuleExpr)
+
+    expect(
+      evaluateBillingExpression(geminiBanana3c, {
+        group: 'default',
+        request: { body: {}, headers: {} },
+      })
+    ).toMatchObject({
+      status: 'success',
+      cost: 120000,
+      matchedTier: '1',
+      billingUnit: 'request',
+    })
+    expect(
+      evaluateBillingExpression(geminiBanana3c, {
+        group: 'token_plan',
+        request: { body: {}, headers: {} },
+      })
+    ).toMatchObject({
+      status: 'success',
+      cost: 480000,
+      matchedTier: '1',
+      billingUnit: 'request',
+    })
+  })
+
+  test('round-trips fixed_price_unit and evaluates Gemini resolution rules per image', () => {
+    const base = 'tier("base", p * 1.5 + c * 7.5 + img * 1.5 + img_o * 30)'
+    const rules = buildRequestRuleExpr([
+      {
+        conditions: [
+          {
+            source: 'param',
+            path: 'generationConfig.imageConfig.imageSize',
+            mode: 'eq',
+            value: '2K',
+          },
+        ],
+        actionType: REQUEST_RULE_ACTION_FIXED,
+        multiplier: '',
+        fixedPrice: '0.101',
+        fixedPriceUnit: REQUEST_PRICE_UNIT_IMAGE,
+      },
+      {
+        conditions: [
+          {
+            source: 'param',
+            path: 'generationConfig.imageConfig.imageSize',
+            mode: 'eq',
+            value: '4K',
+          },
+        ],
+        actionType: REQUEST_RULE_ACTION_FIXED,
+        multiplier: '',
+        fixedPrice: '0.151',
+        fixedPriceUnit: REQUEST_PRICE_UNIT_REQUEST,
+      },
+      {
+        conditions: [
+          {
+            source: 'param',
+            path: 'generationConfig.imageConfig.imageSize',
+            mode: 'eq',
+            value: '8K',
+          },
+        ],
+        actionType: REQUEST_RULE_ACTION_FIXED,
+        multiplier: '',
+        fixedPrice: '0.226',
+        fixedPriceUnit: REQUEST_PRICE_UNIT_IMAGE,
+      },
+    ])
+    const parsed = tryParseRequestRuleExpr(rules)
+    assert(parsed)
+    expect(parsed[0].fixedPriceUnit).toBe(REQUEST_PRICE_UNIT_IMAGE)
+    expect(parsed[1].fixedPriceUnit).toBe(REQUEST_PRICE_UNIT_REQUEST)
+    expect(parsed[2].fixedPriceUnit).toBe(REQUEST_PRICE_UNIT_IMAGE)
+
+    const full = combineBillingExpr(base, rules)
+    expect(
+      evaluateBillingExpression(full, {
+        imageCount: 3,
+        tokens: { p: 1000, c: 0, img: 0, img_o: 0 },
+        request: {
+          body: { generationConfig: { imageConfig: { imageSize: '2K' } } },
+          headers: {},
+        },
+      })
+    ).toMatchObject({
+      status: 'success',
+      cost: 303000,
+      billingUnit: 'request',
+      fixedPrice: 0.101,
+      imageCount: 3,
+      matchedTier: 'request_fixed_1',
+    })
+    expect(
+      evaluateBillingExpression(full, {
+        imageCount: 3,
+        tokens: { p: 1000, c: 0, img: 0, img_o: 0 },
+        request: {
+          body: { generationConfig: { imageConfig: { imageSize: '4K' } } },
+          headers: {},
+        },
+      })
+    ).toMatchObject({
+      status: 'success',
+      cost: 151000,
+      billingUnit: 'request',
+      fixedPrice: 0.151,
+      matchedTier: 'request_fixed_2',
+    })
+    expect(
+      evaluateBillingExpression(full, {
+        imageCount: 2,
+        tokens: { p: 1000, c: 0, img: 0, img_o: 0 },
+        request: {
+          body: { generationConfig: { imageConfig: { imageSize: '8K' } } },
+          headers: {},
+        },
+      })
+    ).toMatchObject({
+      status: 'success',
+      cost: 452000,
+      billingUnit: 'request',
+      fixedPrice: 0.226,
+      imageCount: 2,
+      matchedTier: 'request_fixed_3',
+    })
+    expect(
+      evaluateBillingExpression(full, {
+        imageCount: 3,
+        tokens: { p: 1000, c: 0, img: 0, img_o: 0 },
+        request: { body: {}, headers: {} },
+      })
+    ).toMatchObject({
+      status: 'success',
+      cost: 1500,
+      billingUnit: 'token',
+      matchedTier: 'base',
+    })
+    expect(
+      evaluateBillingExpression(full, {
+        imageCount: 129,
+        tokens: { p: 1000, c: 0, img: 0, img_o: 0 },
+        request: {
+          body: { generationConfig: { imageConfig: { imageSize: '2K' } } },
+          headers: {},
+        },
+      })
+    ).toMatchObject({ status: 'invalid' })
   })
 })

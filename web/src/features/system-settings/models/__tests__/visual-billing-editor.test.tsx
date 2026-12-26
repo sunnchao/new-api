@@ -1226,7 +1226,133 @@ test('preserves legacy numeric drafts when editing an independent time multiplie
   fireEvent.focus(start)
   fireEvent.change(start, { target: { value: '' } })
   expect(start).toHaveValue(null)
-  expect(onRequestRuleExprChange.mock.lastCall?.[0]).toContain('>= 0')
+  const encodedRule = onRequestRuleExprChange.mock.lastCall?.[0] as string
+  expect(JSON.parse(atob(encodedRule))).toMatchObject({
+    groups: [{ conditions: [{ rangeStart: '0', rangeEnd: '6' }] }],
+  })
   fireEvent.blur(start)
   expect(start).toHaveValue(0)
+})
+
+test('applies Gemini resolution preset, toggles fixed charge unit, and preserves rules across mode switches', async () => {
+  const onBillingExprChange = vi.fn()
+  const onRequestRuleExprChange = vi.fn()
+  render(
+    <TieredPricingEditor
+      modelName='gemini-nano-banana-3'
+      billingExpr='tier("1", p * 1.5 + c * 7.5 + img * 1.5 + img_o * 30)'
+      requestRuleExpr=''
+      onBillingExprChange={onBillingExprChange}
+      onRequestRuleExprChange={onRequestRuleExprChange}
+    />
+  )
+  const estimator = within(
+    screen.getByRole('group', { name: 'Token estimator' })
+  )
+  expect(estimator.getByLabelText('Image In')).toBeVisible()
+  expect(estimator.getByLabelText('Image Out')).toBeVisible()
+  expect(estimator.queryByLabelText('Audio In')).not.toBeInTheDocument()
+  expect(estimator.queryByLabelText('Image Cache')).not.toBeInTheDocument()
+
+  const user = userEvent.setup()
+  await user.click(
+    screen.getByRole('button', { name: 'Gemini Image (512px/1K/2K/4K/8K)' })
+  )
+  expect(onBillingExprChange).toHaveBeenLastCalledWith(
+    'tier("base", p * 1.5 + c * 7.5 + img * 1.5 + img_o * 30)'
+  )
+  const rules = onRequestRuleExprChange.mock.lastCall?.[0] as string
+  expect(rules).toBeTruthy()
+  expect(screen.getAllByText(/Rule group/)).toHaveLength(5)
+  expect(screen.getAllByRole('combobox', { name: 'Value' })[4]).toHaveValue(
+    '8K'
+  )
+  expect(
+    screen.getAllByRole('combobox', { name: 'Action' })[0]
+  ).toHaveTextContent('Fixed price')
+  expect(
+    screen.getAllByRole('combobox', { name: 'Charge unit' })[0]
+  ).toHaveTextContent('Per image (* image_count)')
+
+  await user.click(screen.getAllByRole('button', { name: 'Move rule down' })[0])
+  await user.click(screen.getByRole('combobox', { name: 'Editor mode' }))
+  await user.click(screen.getByRole('option', { name: 'Expression editor' }))
+  expect(
+    (
+      screen.getByRole('textbox', {
+        name: 'Billing expression',
+      }) as HTMLTextAreaElement
+    ).value
+  ).toContain('apply_request_rules((tier("base"')
+  await user.click(screen.getByRole('combobox', { name: 'Editor mode' }))
+  await user.click(screen.getByRole('option', { name: 'Visual editor' }))
+  expect(screen.getAllByText(/Rule group/)).toHaveLength(5)
+})
+
+test('applies OpenAI image resolution preset and suggests 8K for imageSize and resolution', async () => {
+  const onBillingExprChange = vi.fn()
+  const onRequestRuleExprChange = vi.fn()
+  render(
+    <TieredPricingEditor
+      modelName='gpt-image-2'
+      billingExpr='tier("image", fixed(0.04)) * image_count'
+      requestRuleExpr=''
+      onBillingExprChange={onBillingExprChange}
+      onRequestRuleExprChange={onRequestRuleExprChange}
+    />
+  )
+  const user = userEvent.setup()
+  await user.click(
+    screen.getByRole('button', { name: 'OpenAI Image (resolution)' })
+  )
+  expect(onBillingExprChange).toHaveBeenLastCalledWith(
+    'tier("image", fixed(0.04)) * image_count'
+  )
+  expect(screen.getAllByText(/Rule group/)).toHaveLength(5)
+  expect(
+    screen.getAllByRole('combobox', { name: 'Parameter path' })[0]
+  ).toHaveValue('resolution')
+  expect(screen.getAllByRole('combobox', { name: 'Value' })[4]).toHaveValue(
+    '8K'
+  )
+  expect(
+    screen.getAllByRole('combobox', { name: 'Charge unit' })[4]
+  ).toHaveTextContent('Per image (* image_count)')
+
+  const valueBox = screen.getAllByRole('combobox', { name: 'Value' })[4]
+  await user.click(valueBox)
+  expect(await screen.findByRole('option', { name: '8K' })).toBeVisible()
+})
+
+test('toggles base fixed price between per request and per image and renders single token field selector for Tokens source', async () => {
+  const onBillingExprChange = vi.fn()
+  const onRequestRuleExprChange = vi.fn()
+  render(
+    <TieredPricingEditor
+      billingExpr='tier("1", fixed(0.12))'
+      requestRuleExpr=''
+      onBillingExprChange={onBillingExprChange}
+      onRequestRuleExprChange={onRequestRuleExprChange}
+    />
+  )
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('combobox', { name: 'Charge unit' }))
+  await user.click(
+    screen.getByRole('option', { name: 'Per image (* image_count)' })
+  )
+  expect(onBillingExprChange).toHaveBeenLastCalledWith(
+    'tier("1", fixed(0.12)) * image_count'
+  )
+  await user.click(screen.getByRole('button', { name: 'Add rule group' }))
+  await user.click(screen.getByRole('combobox', { name: 'Action' }))
+  await user.click(screen.getByRole('option', { name: 'Fixed price' }))
+  expect(
+    screen.getAllByRole('combobox', { name: 'Action' })[0]
+  ).toHaveTextContent('Fixed price')
+
+  await user.click(screen.getByRole('combobox', { name: 'Condition source' }))
+  await user.click(screen.getByRole('option', { name: 'Tokens' }))
+  expect(screen.getAllByRole('combobox', { name: 'Token field' })).toHaveLength(
+    1
+  )
 })

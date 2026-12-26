@@ -215,6 +215,11 @@ export const MATCH_RANGE = 'range'
 
 export const REQUEST_RULE_ACTION_MULTIPLIER = 'multiplier'
 export const REQUEST_RULE_ACTION_FIXED = 'fixed'
+export const REQUEST_PRICE_UNIT_REQUEST = 'request'
+export const REQUEST_PRICE_UNIT_IMAGE = 'image'
+export type RequestPriceUnit =
+  | typeof REQUEST_PRICE_UNIT_REQUEST
+  | typeof REQUEST_PRICE_UNIT_IMAGE
 
 export const TIME_FUNCS = ['hour', 'minute', 'weekday', 'month', 'day'] as const
 export type TimeFunc = (typeof TIME_FUNCS)[number]
@@ -265,6 +270,7 @@ export type RequestRuleGroup = {
     | typeof REQUEST_RULE_ACTION_FIXED
   multiplier: string
   fixedPrice?: string
+  fixedPriceUnit?: RequestPriceUnit
   conditionText?: string
   matched?: boolean
 }
@@ -618,29 +624,39 @@ function encodeRequestRulePayload(groups: RequestRuleGroup[]): string {
   return utf8ToBase64(
     JSON.stringify({
       version: 1,
-      groups: groups.map((group) => ({
-        conditions: (group.conditions || []).map((cond) =>
-          cond.source === SOURCE_TIME
-            ? {
-                source: cond.source,
-                mode: cond.mode,
-                value: cond.value,
-                timeFunc: cond.timeFunc,
-                timezone: cond.timezone,
-                rangeStart: cond.rangeStart,
-                rangeEnd: cond.rangeEnd,
-              }
-            : {
-                source: cond.source,
-                path: cond.path,
-                mode: cond.mode,
-                value: cond.value,
-              }
-        ),
-        action_type: group.actionType || REQUEST_RULE_ACTION_MULTIPLIER,
-        multiplier: group.multiplier || '',
-        fixed_price: group.fixedPrice || '',
-      })),
+      groups: groups.map((group) => {
+        const actionType = group.actionType || REQUEST_RULE_ACTION_MULTIPLIER
+        const fixedPriceUnit =
+          actionType === REQUEST_RULE_ACTION_FIXED &&
+          (group.fixedPriceUnit === REQUEST_PRICE_UNIT_IMAGE ||
+            group.fixedPriceUnit === REQUEST_PRICE_UNIT_REQUEST)
+            ? group.fixedPriceUnit
+            : undefined
+        return {
+          conditions: (group.conditions || []).map((cond) =>
+            cond.source === SOURCE_TIME
+              ? {
+                  source: cond.source,
+                  mode: cond.mode,
+                  value: cond.value,
+                  timeFunc: cond.timeFunc,
+                  timezone: cond.timezone,
+                  rangeStart: cond.rangeStart,
+                  rangeEnd: cond.rangeEnd,
+                }
+              : {
+                  source: cond.source,
+                  path: cond.path,
+                  mode: cond.mode,
+                  value: cond.value,
+                }
+          ),
+          action_type: actionType,
+          multiplier: group.multiplier || '',
+          fixed_price: group.fixedPrice || '',
+          ...(fixedPriceUnit ? { fixed_price_unit: fixedPriceUnit } : {}),
+        }
+      }),
     })
   )
 }
@@ -952,12 +968,12 @@ export function normalizeCondition(
     source = 'time'
   } else if (cond?.source === 'header') {
     source = 'header'
+  } else if (cond?.source === SOURCE_TOKEN_GROUP) {
+    source = SOURCE_TOKEN_GROUP
+  } else if (cond?.source === SOURCE_TOKENS) {
+    source = SOURCE_TOKENS
   } else {
-    source = cond?.source === SOURCE_TOKEN_GROUP
-        ? SOURCE_TOKEN_GROUP
-        : cond?.source === SOURCE_TOKENS
-            ? SOURCE_TOKENS
-            : 'param'
+    source = 'param'
   }
 
   if (source === 'time') {
@@ -1001,6 +1017,7 @@ export function normalizeRuleGroup(
     | (Partial<RequestRuleGroup> & {
         action_type?: string
         fixed_price?: string
+        fixed_price_unit?: string
       })
     | null
     | undefined
@@ -1009,6 +1026,17 @@ export function normalizeRuleGroup(
     rawGroup?.action_type === REQUEST_RULE_ACTION_FIXED
       ? REQUEST_RULE_ACTION_FIXED
       : REQUEST_RULE_ACTION_MULTIPLIER
+  const rawUnit = String(
+    rawGroup?.fixedPriceUnit ?? rawGroup?.fixed_price_unit ?? ''
+  ).trim()
+  let fixedPriceUnit: RequestPriceUnit | undefined
+  if (
+    actionType === REQUEST_RULE_ACTION_FIXED &&
+    (rawUnit === REQUEST_PRICE_UNIT_IMAGE ||
+      rawUnit === REQUEST_PRICE_UNIT_REQUEST)
+  ) {
+    fixedPriceUnit = rawUnit
+  }
 
   return {
     conditions: (group?.conditions || []).map((condition) =>
@@ -1024,7 +1052,28 @@ export function normalizeRuleGroup(
       (rawGroup?.fixedPrice != null || rawGroup?.fixed_price != null)
         ? String(rawGroup.fixedPrice ?? rawGroup.fixed_price)
         : '',
+    ...(fixedPriceUnit ? { fixedPriceUnit } : {}),
   }
+}
+
+export function requestRuleUsesImageCount(requestRuleExpr: string): boolean {
+  const groups = tryParseRequestRuleExpr(requestRuleExpr)
+  return (
+    groups?.some(
+      (group) =>
+        group.actionType === REQUEST_RULE_ACTION_FIXED &&
+        group.fixedPriceUnit === REQUEST_PRICE_UNIT_IMAGE
+    ) ?? false
+  )
+}
+
+export function requestRuleUsesTokenGroup(requestRuleExpr: string): boolean {
+  const groups = tryParseRequestRuleExpr(requestRuleExpr)
+  return (
+    groups?.some((group) =>
+      group.conditions.some((cond) => cond.source === SOURCE_TOKEN_GROUP)
+    ) ?? false
+  )
 }
 
 // ---------------------------------------------------------------------------

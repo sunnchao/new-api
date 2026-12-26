@@ -86,12 +86,27 @@ func TestOverlayImageSpecPriceMapsOpenAISizeAndQuality(t *testing.T) {
 		require.NoError(t, config.GlobalConfig.LoadFromDB(saved))
 	})
 	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
-		"billing_setting.image_spec_price": `{"grok-imagine-image-2.0":{"1k/low":0.02,"1k/medium":0.04,"2k/medium":0.07}}`,
+		"billing_setting.image_spec_price": `{"grok-imagine-image-2.0":{"1k/low":0.02,"1k/medium":0.04,"2k/medium":0.07,"4k/low":0.12,"8k/low":0.2,"8k/high":0.25,"512px/low":0.015}}`,
 	}))
 
 	assert.Equal(t, 0.02, OverlayImageSpecPrice("grok-imagine-image-2.0", &dto.ImageRequest{Size: "1024x1024"}, 0.08))
 	assert.Equal(t, 0.02, OverlayImageSpecPrice("grok-imagine-image-2.0", &dto.ImageRequest{Size: "1024x1024", Quality: "standard"}, 0.08))
 	assert.Equal(t, 0.04, OverlayImageSpecPrice("grok-imagine-image-2.0", &dto.ImageRequest{Size: "1024x1792", Quality: "hd"}, 0.08))
+	assert.Equal(t, 0.015, OverlayImageSpecPrice("grok-imagine-image-2.0", &dto.ImageRequest{Size: "512px"}, 0.08))
+	assert.Equal(t, 0.07, OverlayImageSpecPrice("grok-imagine-image-2.0", &dto.ImageRequest{Size: "2048x2048", Quality: "hd"}, 0.08))
+	assert.Equal(t, 0.12, OverlayImageSpecPrice("grok-imagine-image-2.0", &dto.ImageRequest{Size: "4K"}, 0.08))
+	assert.Equal(t, 0.12, OverlayImageSpecPrice("grok-imagine-image-2.0", &dto.ImageRequest{Size: "3840x2160"}, 0.08))
+	assert.Equal(t, 0.12, OverlayImageSpecPrice("grok-imagine-image-2.0", &dto.ImageRequest{Size: "4096x4096"}, 0.08))
+	assert.Equal(t, 0.2, OverlayImageSpecPrice("grok-imagine-image-2.0", &dto.ImageRequest{Size: "8K"}, 0.08))
+	assert.Equal(t, 0.2, OverlayImageSpecPrice("grok-imagine-image-2.0", &dto.ImageRequest{Size: "8k"}, 0.08))
+	assert.Equal(t, 0.2, OverlayImageSpecPrice("grok-imagine-image-2.0", &dto.ImageRequest{Size: "7680x4320"}, 0.08))
+	assert.Equal(t, 0.25, OverlayImageSpecPrice("grok-imagine-image-2.0", &dto.ImageRequest{Size: "8192x8192", Quality: "high"}, 0.08))
+	assert.Equal(t, 0.2, OverlayImageSpecPrice("grok-imagine-image-2.0", &dto.ImageRequest{
+		Size: "8K",
+		Extra: map[string]json.RawMessage{
+			"resolution": json.RawMessage(`"   "`),
+		},
+	}, 0.08))
 	assert.Equal(t, 0.07, OverlayImageSpecPrice("grok-imagine-image-2.0", &dto.ImageRequest{
 		Size:    "1024x1024",
 		Quality: "hd",

@@ -37,10 +37,11 @@ type requestRulePayload struct {
 }
 
 type requestRuleGroup struct {
-	Conditions []requestRuleCondition `json:"conditions"`
-	ActionType string                 `json:"action_type"`
-	Multiplier string                 `json:"multiplier,omitempty"`
-	FixedPrice string                 `json:"fixed_price,omitempty"`
+	Conditions     []requestRuleCondition `json:"conditions"`
+	ActionType     string                 `json:"action_type"`
+	Multiplier     string                 `json:"multiplier,omitempty"`
+	FixedPrice     string                 `json:"fixed_price,omitempty"`
+	FixedPriceUnit string                 `json:"fixed_price_unit,omitempty"`
 }
 
 type requestRuleCondition struct {
@@ -105,8 +106,16 @@ func ApplyRequestPricingRules(baseCost float64, payload string, request RequestI
 			if price < 0 || math.IsNaN(price) || math.IsInf(price, 0) {
 				return 0, fmt.Errorf("invalid fixed price in request rule %d: must be finite and non-negative", index+1)
 			}
+			ruleUnit := strings.TrimSpace(group.FixedPriceUnit)
+			if ruleUnit != "" && ruleUnit != RequestPriceUnitRequest && ruleUnit != RequestPriceUnitImage {
+				return 0, fmt.Errorf("unsupported fixed price unit %q in request rule %d", ruleUnit, index+1)
+			}
+			effectiveUnit := ruleUnit
+			if effectiveUnit == "" {
+				effectiveUnit = request.FixedPriceUnit
+			}
 			priceCount := 1
-			if request.FixedPriceUnit == RequestPriceUnitImage {
+			if effectiveUnit == RequestPriceUnitImage {
 				priceCount, err = resolveRequestImageCount(request)
 				if err != nil {
 					return 0, fmt.Errorf("request rule %d: %w", index+1, err)
@@ -114,6 +123,8 @@ func ApplyRequestPricingRules(baseCost float64, payload string, request RequestI
 				if trace != nil {
 					trace.ImageCount = &priceCount
 				}
+			} else if trace != nil && ruleUnit == RequestPriceUnitRequest {
+				trace.ImageCount = nil
 			}
 			finalCost = price * 1_000_000 * float64(priceCount)
 			if math.IsNaN(finalCost) || math.IsInf(finalCost, 0) {
@@ -182,6 +193,47 @@ func requestRuleUsesFixedPrice(node ast.Node) bool {
 		}
 	}
 	return false
+}
+
+func extractRequestRuleVars(node ast.Node, vars map[string]bool) {
+	call, ok := node.(*ast.CallNode)
+	if !ok || len(call.Arguments) != 2 {
+		return
+	}
+	callee, ok := call.Callee.(*ast.IdentifierNode)
+	if !ok || callee.Value != "apply_request_rules" {
+		return
+	}
+	payload, ok := call.Arguments[1].(*ast.StringNode)
+	if !ok {
+		return
+	}
+	parsed, err := decodeRequestRulePayload(payload.Value)
+	if err != nil {
+		return
+	}
+	for _, group := range parsed.Groups {
+		if strings.TrimSpace(group.ActionType) == requestRuleActionFixed &&
+			strings.TrimSpace(group.FixedPriceUnit) == RequestPriceUnitImage {
+			vars["image_count"] = true
+		}
+		for _, cond := range group.Conditions {
+			switch strings.TrimSpace(cond.Source) {
+			case requestRuleSourceParam, "":
+				vars["param"] = true
+			case requestRuleSourceHeader:
+				vars["header"] = true
+			case requestRuleSourceTokenGroup:
+				vars["token_group"] = true
+			case requestRuleSourceTime:
+				timeFunc := strings.TrimSpace(cond.TimeFunc)
+				if timeFunc == "" {
+					timeFunc = "hour"
+				}
+				vars[timeFunc] = true
+			}
+		}
+	}
 }
 
 func requestRuleGroupMatches(group requestRuleGroup, request RequestInput, headers map[string]string, params TokenParams) (bool, error) {

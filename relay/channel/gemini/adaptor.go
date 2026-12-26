@@ -78,15 +78,15 @@ func (a *Adaptor) ConvertImageRequest(c *gin.Context, info *relaycommon.RelayInf
 			aspectRatio = size
 		} else {
 			switch size {
-			case "256x256", "512x512", "1024x1024":
+			case "256x256", "512x512", "1024x1024", "2048x2048", "4096x4096", "8192x8192":
 				aspectRatio = "1:1"
 			case "1536x1024":
 				aspectRatio = "3:2"
 			case "1024x1536":
 				aspectRatio = "2:3"
-			case "1024x1792":
+			case "1024x1792", "2160x3840", "4320x7680":
 				aspectRatio = "9:16"
-			case "1792x1024":
+			case "1792x1024", "3840x2160", "7680x4320":
 				aspectRatio = "16:9"
 			}
 		}
@@ -106,25 +106,64 @@ func (a *Adaptor) ConvertImageRequest(c *gin.Context, info *relaycommon.RelayInf
 		},
 	}
 
-	// Set imageSize when quality parameter is specified
-	// Map quality parameter to imageSize (only supported by Standard and Ultra models)
-	// quality values: auto, high, medium, low (for gpt-image-1), hd, standard (for dall-e-3)
-	// imageSize values: 1K (default), 2K
+	// Set imageSize from explicit resolution, quality, or literal size token.
+	// imageSize values: 512px, 1K (default), 2K, 4K, 8K
 	// https://ai.google.dev/gemini-api/docs/imagen
 	// https://platform.openai.com/docs/api-reference/images/create
-	if request.Quality != "" {
-		imageSize := "1K" // default
-		switch request.Quality {
-		case "hd", "high":
+	imageSize := ""
+	if raw, exists := request.Extra["resolution"]; exists {
+		var resolution string
+		if err := common.Unmarshal(raw, &resolution); err == nil {
+			resolution = strings.TrimSpace(resolution)
+			switch strings.ToLower(resolution) {
+			case "":
+			case "512px":
+				imageSize = "512px"
+			case "1k":
+				imageSize = "1K"
+			case "2k":
+				imageSize = "2K"
+			case "4k":
+				imageSize = "4K"
+			case "8k":
+				imageSize = "8K"
+			default:
+				imageSize = resolution
+			}
+		}
+	}
+	if imageSize == "" && request.Quality != "" {
+		switch strings.ToLower(strings.TrimSpace(request.Quality)) {
+		case "512px":
+			imageSize = "512px"
+		case "hd", "high", "2k":
 			imageSize = "2K"
-		case "2K":
-			imageSize = "2K"
-		case "standard", "medium", "low", "auto", "1K":
+		case "4k":
+			imageSize = "4K"
+		case "8k":
+			imageSize = "8K"
+		case "standard", "medium", "low", "auto", "1k":
 			imageSize = "1K"
 		default:
 			// unknown quality value, default to 1K
 			imageSize = "1K"
 		}
+	}
+	if imageSize == "" {
+		switch strings.ToLower(size) {
+		case "512px":
+			imageSize = "512px"
+		case "1k":
+			imageSize = "1K"
+		case "2k":
+			imageSize = "2K"
+		case "4k":
+			imageSize = "4K"
+		case "8k":
+			imageSize = "8K"
+		}
+	}
+	if imageSize != "" {
 		geminiRequest.Parameters.ImageSize = imageSize
 	}
 

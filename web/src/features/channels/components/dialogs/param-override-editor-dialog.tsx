@@ -296,6 +296,24 @@ const GEMINI_IMAGE_4K_TEMPLATE = {
   ],
 }
 
+const GEMINI_IMAGE_8K_TEMPLATE = {
+  operations: [
+    {
+      description:
+        'Set imageSize to 8K when model contains gemini/image and ends with 8k.',
+      mode: 'set',
+      path: 'generationConfig.imageConfig.imageSize',
+      value: '8K',
+      conditions: [
+        { path: 'original_model', mode: 'contains', value: 'gemini' },
+        { path: 'original_model', mode: 'contains', value: 'image' },
+        { path: 'original_model', mode: 'suffix', value: '8k' },
+      ],
+      logic: 'AND',
+    },
+  ],
+}
+
 // Keep in sync with upstream Codex request headers:
 // https://github.com/openai/codex/commit/7c7b4861d88960f7e3bd5b7f30f8351be666dd84
 // https://github.com/openai/codex/commit/14df0e8833aad0d6d78287954b61ffac67af936c
@@ -430,6 +448,11 @@ const TEMPLATE_PRESET_CONFIG: Record<string, TemplatePresetConfig> = {
     label: 'Gemini Image 4K',
     kind: 'operations',
     payload: GEMINI_IMAGE_4K_TEMPLATE,
+  },
+  gemini_image_8k: {
+    label: 'Gemini Image 8K',
+    kind: 'operations',
+    payload: GEMINI_IMAGE_8K_TEMPLATE,
   },
   claude_cli_headers_passthrough: {
     label: 'Claude CLI Header Passthrough',
