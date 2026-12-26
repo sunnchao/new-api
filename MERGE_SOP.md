@@ -387,3 +387,77 @@
   - `Release (Linux, macOS, Windows)` — run `51609018898`：部分成功。`Linux Release`（4m57s，含 amd64 无 AVX Westmere 启动校验、arm64、checksums 与 `THIRD-PARTY-LICENSES.md`）与 `Windows Release`（4m45s，含 `.exe` 与 checksums）均一次性成功并已发布至 `v1.1.219` Release；`macOS Release` 首次（job `159516321829`）与 `gh run rerun 51609018898 -R sunnchao/new-api --failed` 重跑（job `159525248474`）均因 GitHub 托管 macOS arm64 runner 容量不足未分配到机器（`steps: 0`，15 分钟后 `cancelled`，报错 `The job was not acquired by Runner of type hosted even after multiple attempts`），待 GitHub runner 容量恢复后可再次执行 `gh run rerun 51609018898 -R sunnchao/new-api --failed` 补齐 macOS 产物。
   - `Publish Docker image (Multi Registries, native amd64+arm64)` — run `51609018842`：一次性全部成功（arm64 4m16s、amd64 5m40s 镜像构建推送与 Docker Hub / GHCR 多架构 manifest 均成功）。
   - `Build Electron App` — run `51609018835`：一次性全部成功（Windows 构建 8m15s 与 release 均成功）。
+
+### 2026-12-26 — 合并 upstream/main 到 main_sunnchao（版本 v1.1.220）
+
+#### 基本轨迹
+
+- 合并提交：`e300e73b7` — `Merge upstream/main into main_sunnchao`
+- 合并前本地 HEAD：`cfd7d8650`（`chore(config): increase default RELAY_IDLE_CONN_TIMEOUT to 180`）
+- 上游 HEAD：`9f90e3368`（`perf(ci): skip unrelated frontend checks and run Vitest in parallel shards (#8810)`）
+- merge-base：`d59561fd6`
+- 上一次上游同步：`72d3302a4`（将 `d59561fd6` 合入本地 `43195f3ff`）
+- 合并前本地独有提交（自上次同步以来）：
+  - `1fafe8670` `docs: record v1.1.219 upstream merge in merge SOP`
+  - `606b3f9be` `chore(release): bump version to v1.1.219`
+  - `de7910ed4` `docs: record v1.1.219 workflow results in merge SOP`
+  - `cfd7d8650` `chore(config): increase default RELAY_IDLE_CONN_TIMEOUT to 180`（合并前工作区原有未提交改动，按协调者决定单独提交并纳入本次发布）
+- 上游新增提交：11 个，涉及 54 个文件，`+2537 / -682`
+- 合并提交相对本地第一父提交：54 个文件，`+2537 / -682`
+
+#### 上游提交清单（`d59561fd6..9f90e3368`）
+
+- `cf85b18b4` fix(dashboard): bound shutdown and cancel pending dashboard writes (#8801)
+- `370cdc909` fix(openai): emit message_start exactly once for Claude streams
+- `26f9a1c80` chore(deps): bump moejs to v0.2.0-alpha.6 and moego to v0.1.0-alpha.6 (#8802)
+- `4ad62ad84` fix(relay): 修复 Chat 转 Messages 的流式事件和工具调用历史转换 (#8803)
+- `faad5a136` fix(relay): 正确返回 Responses 流中的上游错误 (#8386)
+- `dea1ad314` fix(relaykit): 避免将 Responses 推理内容重复写入 Chat 正文 (#8642)
+- `9cf7a50d0` fix(relaykit): 补齐 Responses 缓冲终帧遗漏的正文和工具调用 (#8804)
+- `2f085577c` fix(relay): 保留 Claude 多段思考并在明确结束时补齐 Chat 停止原因 (#8805)
+- `6190ceaf7` fix(relaykit): 仅向 OpenRouter 的 Claude 模型转发缓存标记 (#6691)
+- `7c2758ead` fix(relaykit): 修正 Responses 转 Chat 的 JSON Schema 包装 (#8806)
+- `9f90e3368` perf(ci): skip unrelated frontend checks and run Vitest in parallel shards (#8810)
+
+#### 冲突文件与解决方案
+
+| 文件 | 解决方案 |
+| --- | --- |
+| `relaykit/types/error.go` | 在 `NewAPIError` 结构体中同时保留本地 `preserveMessage` 字段与上游新增的 `localError`、`clientDetail` 字段，其余两侧改动（本地 `SetMessage` 同步 `OpenAIError.Message` 与错误过滤逻辑、上游 `unsafePublicErrorField`、`localError` 豁免/分类校验与 `ErrOptionWithClientDetail`/`ForClient`）完整共存。 |
+
+#### 合并复核说明
+
+- 本次合并无新增或删除本地特性，也未涉及 `web/src/i18n/` 文案或 React 组件变更（前端仅变更 `web/vitest.config.ts`）。
+- 复核其余 6 个自动合并重叠文件（`controller/relay.go`、`go.mod`、`go.sum`、`main.go`、`relay/common/relay_info.go`、`relaykit/dto/openai_response.go`）及 `service/responses_usage.go`（按计费规则门禁已通读 `.agents/rules/billing.md`），确认无语义冲突：
+  - `controller/relay.go`：策略/错误日志继续记录 `newAPIError`（保留本地 `model.RecordErrorLog` 与 `user_agent` 逻辑），客户端 SSE/JSON/WebSocket 响应改为输出 `clientErr := newAPIError.ForClient()`；保留本地 `TokenBackupGroup` 与 `HandleGroupRatio` 调整。
+  - `go.mod` / `go.sum`：升级 `moego` 至 `v0.1.0-alpha.6`、`moejs` 至 `v0.2.0-alpha.6`，其余本地依赖版本不变。
+  - `main.go`：保留本地 `configureTrustedProxies`，合入上游 `model.StartQuotaDataUpdater()` 及 5s 看板关闭超时控制。
+  - `relay/common/relay_info.go`：保留本地 `SubscriptionBillingMode`，合入上游 `EnsureClaudeConvertInfo()`。
+  - `relaykit/dto/openai_response.go`：保留本地 `OpenAIError.Status` 解析，合入上游 `MarkIncomplete`、`StatusString`、`FailureType`、`IsFailure`。
+  - `service/responses_usage.go`：复用 `response.StatusString()` 与 `event.IsFailure()`，未改变计费语义。
+- 全量变更清单可用 `git diff --name-status cfd7d8650 e300e73b7` 追溯。
+
+#### 验证结果
+
+- `gofmt -l`（所有修改的 `.go` 文件）与 `git diff --cached --check`：通过，无格式或空白错误，无残留冲突标记。
+- 独立模块：`pluginkit`（`4.501s`）、`relaykit`（含 `relaykit/types` `0.299s` 等全部子包）、`tokenkit`（`0.624s`）的 `GOWORK=off go build ./... && GOWORK=off go test ./... -count=1` 全部通过。
+- 根模块编译：`go build ./... && go test ./... -run '^$' -count=1` 全部通过。
+- 定向 Go 测试（均在 SQLite 测试库下运行；本次无 schema/migration 变更，未连接真实 MySQL / PostgreSQL 实例）：
+  - `go test ./relay/channel/claude ./relay/channel/openai ./relay/common ./relay/helper ./plugins ./pkg/jsplugin -count=1`：全部通过（`claude` `0.710s`、`openai` `0.898s`、`common` `0.391s`、`helper` `3.481s`、`plugins` `1.322s`、`pkg/jsplugin` `0.441s`）。
+  - `go test ./model -run 'TestDashboardShutdownDuringPeriodicSave|TestGetFlowQuotaDataUsesQuotaDataRoleSpecificDimensions|TestLogQuotaDataSplitsRowsByUseGroupTokenChannelAndNode' -count=1 -v`：通过（`0.729s`）。
+  - `go test ./service -run 'TestResponseConverterFacades|TestStreamResponseConverterFacades|TestRequestConverterFacade' -count=1 -v` 与 `Test.*Convert|Test.*Responses|Test.*Billing|Test.*Quota`：全部通过（`0.805s` / `1.317s`）。
+  - `go test ./controller -run 'Test.*Relay|Test.*TaskPlugin|Test.*Native' -skip 'TestRelayKeepAlive' -count=1`：通过（`2.684s`）。
+  - `go test . -count=1`：通过（`0.822s`）。
+- 已知基线（未由本次合并引入，本次未改动）：
+  - `go test ./controller` 中 `TestRelayKeepAlivePreservesValidationErrors` 与 `TestRelayKeepAliveHonorsStreamSettings/ping_disabled` 在本地 `controller/relay.go:127` 调用 `model.RecordErrorLog` -> `common.RedisHGetObj`（`common/redis.go:167`，测试未初始化 Redis，`common.RDB == nil`）时发生空指针 panic（本次合并未改动该调用路径）。
+- 国际化与前端校验：
+  - `common/log_text.zh-CN.json` JSON 解析通过。
+  - `cd web && bunx oxfmt -c .oxfmtrc.json --check vitest.config.ts && bunx oxlint vitest.config.ts`：通过（0 warnings、0 errors）。
+  - `cd web && bunx vitest run --project forks src/features/errors/__tests__/general-error.test.tsx src/features/task-plugins/__tests__/plugin-icon-file.test.ts`：2 个测试文件、17 个用例通过。
+  - `cd web && bunx vitest run --project dom src/features/wallet/__tests__/copy.test.tsx`：1 个测试文件、4 个用例通过。
+
+#### 发布与工作流
+
+- 版本：`v1.1.220`（待推送后监测工作流结果并补充）
+- 标签：`v1.1.220`（轻量 tag，打在版本提交上）
+- 推送：待推送至 `origin`（`main_sunnchao` 与 `v1.1.220`）
