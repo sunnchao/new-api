@@ -624,3 +624,71 @@
   - `Release (Linux, macOS, Windows)` — run `52100085472`（https://github.com/sunnchao/new-api/actions/runs/52100085472）：部分成功（整体 `failure`）。`Linux Release`（job `161098735222`，5m33s）与 `Windows Release`（job `161098734976`，5m22s）均一次性成功并已发布至 `v1.1.223` Release（https://github.com/sunnchao/new-api/releases/tag/v1.1.223，含 `new-api-v1.1.223`、`new-api-arm64-v1.1.223`、`new-api-v1.1.223.exe`、`checksums-linux.txt`、`checksums-windows.txt` 与 `THIRD-PARTY-LICENSES.md`）；`macOS Release`（job `161098735268`）因 GitHub 托管 macOS arm64 runner 容量不足未分配到机器（`steps: 0`，于 `2026-12-27T11:29:26Z` 满 15m1s 后 `cancelled`，报错 `The job was not acquired by Runner of type hosted even after multiple attempts`，附注 `Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.`），待 GitHub runner 容量恢复后可执行 `gh run rerun 52100085472 -R sunnchao/new-api --failed` 补齐 macOS 产物。
   - `Publish Docker image (Multi-arch)` — run `52100085640`（https://github.com/sunnchao/new-api/actions/runs/52100085640）：一次性全部成功（arm64 4m40s、amd64 7m24s 镜像构建推送与 Docker Hub 多架构 manifest 16s 均成功）。
   - `Build Electron App` — run `52100085445`（https://github.com/sunnchao/new-api/actions/runs/52100085445）：一次性全部成功（Windows 构建 9m18s 与 release 14s 均成功）。
+
+### 2026-12-27 — 合并 upstream/main 到 main_sunnchao（版本 v1.1.224）
+
+#### 基本轨迹
+
+- 合并提交：`f60dd73ee` — `Merge upstream/main into main_sunnchao`
+- 合并前本地 HEAD：`c2884127f`（`docs: record v1.1.223 workflow results in merge SOP`）
+- 上游 HEAD：`5fde6b4f9`（`fix(relay): preserve tool calls and cache hints across Chat, Messages and Responses (#8832)`）
+- merge-base：`3a4325fe5`
+- 上一次上游同步：`c2cc80362`（将 `3a4325fe5` 合入本地 `fee0abc20`）
+- 合并前本地独有提交（自上次同步以来）：
+  - `9efd0bbba` `docs: record v1.1.223 upstream merge in merge SOP`
+  - `2b4032739` `chore(release): bump version to v1.1.223`
+  - `c2884127f` `docs: record v1.1.223 workflow results in merge SOP`
+- 上游新增提交：1 个，涉及 20 个文件，`+493 / -147`
+- 合并提交相对本地第一父提交：20 个文件，`+493 / -147`
+
+#### 上游提交清单（`3a4325fe5..5fde6b4f9`）
+
+- `5fde6b4f9` fix(relay): preserve tool calls and cache hints across Chat, Messages and Responses (#8832)
+
+#### 冲突文件与解决方案
+
+- 本次合并无冲突文件（0 个冲突）；3 个本地与上游同时修改的文件均自动合并且改动区域互不重叠。
+
+#### 合并复核说明
+
+- 本次合并无新增或删除本地特性，未涉及数据库迁移、认证、插件、计费公式或前端变更（已按门禁完整通读 `.agents/rules/billing.md`）。
+- 复核 3 个自动合并重叠文件，确认本地定制均完整保留：
+  - `relay/common/relay_info.go`：保留本地 `SubscriptionBillingMode` 字段，合入上游 `chatCacheCapabilities()` 及 `ConvOptions()` 中的 `ChatCacheControl` / `ChatCacheTTL12h`。
+  - `relaykit/dto/channel_settings.go`：保留本地 `ChannelSettings.PassThroughHeaderEnabled`，合入上游 `ChannelOtherSettings.ChatCacheControl *bool`。
+  - `relaykit/relayconvert/request_registry_test.go`：保留本地 `8K` `imageSize` 测试用例，合入上游 `TestResponsesPrewarmCannotBecomeGeneration` 断言增强及 `TestResponsesCacheOptionLoss`、`TestResponsesExistingCacheOptionsStayCompatible`。
+- 复核 `#8832` 变更摘要：
+  - 缓存控制能力按 Chat 转换范围判定：新增 `ChannelOtherSettings.ChatCacheControl` 覆盖开关、`convmeta.Options.{ChatCacheControl,ChatCacheTTL12h}` 与 `RelayInfo.chatCacheCapabilities()`（识别 `openrouter.ai`、DashScope `qwen*` 与自定义 OpenAI 渠道上的已知 Claude 目标，避免将 `api.openai.com` 或仿冒域名误判为支持）。
+  - 统一 `oaicache.ConvertOptions` 处理 Chat / Responses / Claude / Gemini 之间的 `prompt_cache_options` 转换与损耗诊断（拒绝 `prewarm: true`，按目标与策略处理 `12h` TTL 及 `comparison_response_id`），并更新 `request_registry.go` 传递 `convmeta.Meta`。
+  - 提取 `sharedopenai.ToolOutputText` 并新增 `isChatToolContent` / `chatMessageBreakpoint`，避免将工具返回的应用层 JSON 数组误当缓存元数据；保留 Claude `image`/`document`/`search_result` 工具结果块。
+  - Chat 转 Responses 时，对 `assistant` 文本上的 `prompt_cache_breakpoint` 记录 `cache_breakpoint_unrepresentable` 诊断而非直接报错；Responses `output_text` 不再写入断点字段。
+  - `matchClaudeTool` 支持在已完整闭合且为合法 JSON 对象的工具调用后，按新 ID + 非空名称重绑定被复用的工具定义 `index`。
+- 全量变更清单可用 `git diff --name-status c2884127f f60dd73ee` 追溯。
+
+#### 验证结果
+
+- `gofmt -l` 与 `git diff --cached --check`：通过（空输出，无格式或空白错误、无残留冲突标记）。
+- 独立模块（`GOWORK=off go build ./... && GOWORK=off go test ./... -count=1`）：
+  - `relaykit`：全部包通过（`dto` `0.080s`、`match` `0.065s`、`relayconvert` `0.177s`、`convmeta` `0.090s`、`internal/claude_messages` `0.089s`、`internal/gemini_chat` `0.091s`、`internal/oai_chat` `0.134s`、`internal/oai_responses` `0.082s`、`internal/shared/claude` `0.075s`、`internal/toolconv` `0.074s`、`kitutil` `0.069s`、`reasoning` `0.069s`、`types` `0.069s`）。
+  - `pluginkit`：通过（`5.610s`）。
+  - `tokenkit`：通过（`0.973s`）。
+- 国际化与前端校验：
+  - 7 个 `web/src/i18n/locales/*.json`（各 7885 个键、0 重复键）与 `common/log_text.zh-CN.json`（879 个键、0 重复键）JSON 解析通过。
+  - `cd web && DISABLE_ESLINT_PLUGIN='true' bun run build`：构建通过（`9.49s`）。
+  - `cd web && bunx vitest run --project forks src/features/errors/__tests__/general-error.test.tsx`：1 个测试文件、7 个用例通过（`1.76s`）。
+- 根模块编译与定向测试（SQLite 测试环境；本次无 schema/migration 变更，未连接真实 MySQL / PostgreSQL 实例）：
+  - `go build ./... && go test ./... -run '^$' -count=1`：全部包编译通过。
+  - `go test ./relay -run 'TestMessagesChatCacheControlByEndpoint|TestCustomOpenRouterChatCacheLifetime|TestClaudeExplicitBreakpointsByUpstream' -v -count=1`：全部子用例通过（`1.047s`）。
+  - `go test ./relay -skip 'TestImageHelperStreamingBillsOnceAfterFinalUsage' -count=1`：通过（`1.132s`）。
+  - `go test ./relay/channel/openai ./relay/channel/claude ./relay/common ./relay/helper -count=1`：全部通过（`openai` `1.070s`、`claude` `1.337s`、`relay/common` `0.643s`、`relay/helper` `4.089s`）。
+  - `go test ./service -run 'Test.*Convert|Test.*Responses' -count=1`：通过（`0.962s`）。
+  - `go test ./controller -run 'Test.*Relay|Test.*Responses' -skip 'TestRelayKeepAlive' -count=1`：通过（`8.470s`）。
+  - `go test . -count=1`：通过（`1.004s`）。
+- 已知基线（未由本次合并引入，本次未改动）：
+  - `relay/image_handler_test.go` 的 `TestImageHelperStreamingBillsOnceAfterFinalUsage`（内存 SQLite 连接池既有问题，同 `v1.1.222` 基线）。
+  - `controller` 的 `TestRelayKeepAlive` 相关用例在无 Redis 测试环境下的既有空指针问题（同 `v1.1.220`、`v1.1.222`、`v1.1.223` 基线）。
+
+#### 发布与工作流
+
+- 版本：`v1.1.224`（在合并记录提交之后通过 `chore(release): bump version to v1.1.224` 更新 `VERSION`）
+- 标签：`v1.1.224`（轻量 tag，打在版本提交上）
+- 推送：待推送后回填 GitHub Actions 运行链接、终态与产物状态。
