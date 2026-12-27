@@ -465,3 +465,95 @@
   - `Release (Linux, macOS, Windows)` — run `51887115733`（https://github.com/sunnchao/new-api/actions/runs/51887115733）：部分成功。`Linux Release`（job `160419759107`，5m23s，含 amd64 无 AVX 启动校验、arm64、checksums 与 `THIRD-PARTY-LICENSES.md`）与 `Windows Release`（job `160419759478`，6m56s，含 `.exe` 与 checksums）均一次性成功并已发布至 `v1.1.220` Release（https://github.com/sunnchao/new-api/releases/tag/v1.1.220）；`macOS Release`（job `160419759323`）因 GitHub 托管 macOS arm64 runner 容量不足未分配到机器（`steps: 0`，于 `2026-12-26T03:12:30Z` 满 15 分钟后 `cancelled`，报错 `The job was not acquired by Runner of type hosted even after multiple attempts`，附注 `Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.`），待 GitHub runner 容量恢复后可执行 `gh run rerun 51887115733 -R sunnchao/new-api --failed` 补齐 macOS 产物。
   - `Publish Docker image (Multi Registries, native amd64+arm64)` — run `51887115798`（https://github.com/sunnchao/new-api/actions/runs/51887115798）：一次性全部成功（arm64 4m56s、amd64 6m30s 镜像构建推送与 Docker Hub 多架构 manifest 22s 均成功）。
   - `Build Electron App` — run `51887115746`（https://github.com/sunnchao/new-api/actions/runs/51887115746）：一次性全部成功（Windows 构建 8m04s 与 release 9s 均成功）。
+
+### 2026-12-27 — 合并 upstream/main 到 main_sunnchao（版本 v1.1.222）
+
+#### 基本轨迹
+
+- 合并提交：`ba69058c7` — `Merge upstream/main into main_sunnchao`
+- 合并前本地 HEAD：`bcf8e1787`（`chore(release): bump version to v1.1.221`）
+- 上游 HEAD：`dd24eaedb`（`fix(web): keep ComboboxInput dropdown clear of input in mobile viewports (#8830)`）
+- merge-base：`9f90e3368`
+- 上一次上游同步：`e300e73b7`（将 `9f90e3368` 合入本地 `cfd7d8650`）
+- 合并前本地独有提交（自上次同步以来）：
+  - `a50ea7793` `docs: record v1.1.220 upstream merge in merge SOP`
+  - `fd123a525` `chore(release): bump version to v1.1.220`
+  - `fd294ab0c` `docs: record v1.1.220 workflow results in merge SOP`
+  - `7b4e06e6c` `feat(usage-logs): show cache hit rate to admins and hide request IP from non-admins`
+  - `2ad1ccc2a` `feat(billing): refine visual pricing editor with per-image rules and add 8K image billing`
+  - `bcf8e1787` `chore(release): bump version to v1.1.221`
+- 上游新增提交：24 个，涉及 117 个文件，`+5336 / -547`
+- 合并提交相对本地第一父提交：118 个文件，`+5356 / -562`
+
+#### 上游提交清单（`9f90e3368..dd24eaedb`）
+
+- `39be81d53` fix(relay): validate Claude tool completion and preserve Responses stream outcomes (#8811)
+- `d95323c26` fix(relaykit): preserve Messages cache hints on OpenRouter Chat (#5991)
+- `6dc37c482` feat(claude): preserve cache_control in OpenAI chat conversion (#8297)
+- `d95c05659` fix(relaykit): preserve cache controls across OpenAI conversions (#8376)
+- `78a63db1d` fix(relaykit): translate explicit Responses cache boundaries for native Claude (#8382)
+- `b0bd33edb` fix(relaykit): translate Messages cache boundaries for supported OpenAI endpoints (#8817)
+- `6a39352e3` feat(relay): optionally derive OpenAI prompt cache keys from Claude sessions (#4150)
+- `ebecf2be2` fix(relaykit): preserve prompt cache boundaries across Claude and OpenAI conversions (#8820)
+- `47c245266` fix(audio): accept mp3 files that end inside a frame (#8827)
+- `6b4273959` chore(deps-dev): bump http-cache-semantics in /electron (#8731)
+- `1a9a215e7` fix(relaykit): avoid double audio/ prefix in input_audio MIME types (#8143)
+- `cc37ebce7` fix(relay): preserve Gemini and Ollama truncation reasons with tool calls (#8779)
+- `32ce8e991` perf(model): eliminate per-request priority map/sort and per-bucket cache sorts (#8560)
+- `1f8965e57` fix(web): use existing translation keys for untranslated console labels (#8643)
+- `c5f9217ba` fix(web): show channel type names in the model bound channels table (#8653)
+- `c37c02cfe` chore(deps-dev): bump vitest from 5.0.4 to 5.1.2 in /web (#8663)
+- `75c398569` fix(responses-ws): exclude metadata events from TTFT (#8771)
+- `039c840a0` fix(channel-test): honor the Responses policy for automatic Chat tests (#8661)
+- `45b004dd4` fix(web): recompute notification unread count when announcements are marked read (#8697)
+- `3597697de` fix(relaykit): preserve refusal history and enforce cache boundary loss policies (#8824)
+- `c88f604e4` fix(billing): apply DeepSeek off-peak rates on Chinese public holidays (#8818)
+- `2b3f3b41e` fix(web): prevent storage of dashboard HTML (#8625)
+- `87b5d00d0` fix(relay): 修复任务预扣费本机错误被误判为上游失败并触发重试的问题 (#8807)
+- `dd24eaedb` fix(web): keep ComboboxInput dropdown clear of input in mobile viewports (#8830)
+
+#### 冲突文件与解决方案
+
+| 文件 | 解决方案 |
+| --- | --- |
+| `pkg/billingexpr/run.go` | 同时保留本地 `resolveRequestImageCount` 与上游更新后的 `timeInZone(now time.Time, tz string) time.Time` 签名及 `Asia/Shanghai` 快速路径；并将 `runProgram` 中本轮统一的 `now` 传入 `applyRequestPricingRules`。 |
+| `web/src/features/pricing/lib/billing-expression/parser.ts` | 在 `checkExpressionTypes` 中同时保留上游 `holiday("CN")` 字面量与布尔返回类型校验，以及本地 `group()` 与 `apply_request_rules(base, payload)` 的类型校验。 |
+| `web/src/features/system-settings/models/request-simulation.tsx` | 保留本地 `split`、`usesImageCount`（含 `requestRuleUsesImageCount`）与 `usesTokenGroup`（含 `requestRuleUsesTokenGroup`），并采用上游对 `booleanFields` 的 `useMemo` 包裹。 |
+
+#### 合并后适配与复核说明
+
+- `pkg/billingexpr/request_rules.go`：适配上游 `timeInZone(now time.Time, tz string)` 签名变更；保持导出的 `ApplyRequestPricingRules` 签名不变（内部传入 `time.Now()`），并新增未导出 `applyRequestPricingRules` 供 `runProgram` 传入单次求值共享的 `now`，保证同一求值内所有时间/节假日谓词使用同一时刻。
+- 按计费规则门禁已通读 `.agents/rules/billing.md` 与 `pkg/billingexpr/expr.md`；本次未修改或删除已有本地特性。
+- 复核其余自动合并重叠文件（`controller/channel-test.go`、`controller/relay.go`、`pkg/billingexpr/compile.go`、`pkg/billingexpr/expr.md`、`relay/common/relay_info.go`、`relaykit/dto/openai_response.go`、`relaykit/relayconvert/request_registry_test.go`、`service/error.go`、`setting/billing_setting/builtin_billing.go`、`setting/billing_setting/builtin_billing_test.go`、`web/src/features/channels/components/dialogs/param-override-editor-dialog.tsx`、`web/src/features/pricing/lib/billing-expression/{display,runtime,types,visual}.ts`、`web/src/features/system-settings/models/tiered-pricing-editor.tsx`、`web/src/i18n/locales/*.json`），确认本地定制（按图规则、`8K` 图片模板、`group()`、`gpt-image-2.5-sunburst * image_count`、订阅计费字段、错误日志与 `user_agent`、备用分组、任务本机错误标记等）与上游改动（`holiday("CN")`、Claude prompt cache key、OpenAI/Claude/Responses 缓存边界转换、Automatic Chat 遵循 Responses 策略等）完整共存。
+- 全量变更清单可用 `git diff --name-status bcf8e1787 ba69058c7` 追溯。
+
+#### 验证结果
+
+- `gofmt -w pkg/billingexpr/run.go pkg/billingexpr/request_rules.go` 与 `git diff --cached --check`：通过，无冲突标记、无空白错误、无未跟踪临时文件。
+- 独立模块：
+  - `cd relaykit && GOWORK=off go build ./... && GOWORK=off go test ./... -count=1`：全部包通过（`dto` `0.321s`、`relayconvert` `0.348s`、`gemini_chat` `0.900s`、`oai_chat` `0.580s`、`oai_responses` `0.493s`、`types` `0.387s` 等）。
+  - `cd pluginkit && GOWORK=off go build ./... && GOWORK=off go test ./... -count=1`：通过（`2.492s`）。
+- 根模块编译：`go build ./... && go test ./... -run '^$' -count=1`：全部包编译通过。
+- 定向 Go 测试（均在 SQLite 测试库下运行；本次无 schema/migration 变更，未连接真实 MySQL / PostgreSQL 实例）：
+  - `go test ./pkg/billingexpr ./setting/billing_setting ./common ./middleware ./relay/channel/claude ./relay/channel/ollama ./relay/channel/openai ./relay/common ./relay/helper -count=1`：全部通过（`pkg/billingexpr` `0.474s`、`setting/billing_setting` `1.061s`、`common` `1.648s`、`middleware` `2.440s`、`claude` `0.976s`、`ollama` `0.977s`、`openai` `1.109s`、`relay/common` `0.674s`、`relay/helper` `3.806s`）。
+  - `go test ./model -run 'TestChannel|TestCache|TestLogFormat|TestPriority|TestConstraint' -count=1`：通过（`0.760s`）。
+  - `go test ./service -run 'Test.*Error|Test.*Task|Test.*Responses|Test.*Billing|Test.*Quota|Test.*Convert' -count=1`：通过（`1.711s`）。
+  - `go test ./controller -run 'Test.*Channel|Test.*TaskPlugin|Test.*ResponsesWebsocket|Test.*Relay' -skip 'TestRelayKeepAlive' -count=1`：通过（`4.150s`）。
+  - `go test ./relay -skip 'TestImageHelperStreamingBillsOnceAfterFinalUsage' -count=1`：通过（`0.964s`）。
+  - `go test . -count=1`：通过（`1.277s`）。
+- 国际化与前端校验：
+  - 7 个 `web/src/i18n/locales/*.json`（各 7885 个键、0 重复键）与 `common/log_text.zh-CN.json`（879 个键、0 重复键）JSON 解析通过。
+  - `cd web && bunx oxfmt -c .oxfmtrc.json --check <8 core billing/override files>`：全部通过（`446ms`）。
+  - `cd web && bunx oxlint <14 changed frontend files>`：冲突解决文件（`parser.ts`、`request-simulation.tsx`）与 `runtime.ts`、`display.ts`、`types.ts`、`visual.ts`、`param-override-editor-dialog.tsx` 均为 0 errors / 0 warnings；其余文件存在 4 条既有 error（见下方基线）。
+  - `cd web && bunx vitest run <8 affected test files>`（使用已安装 `vitest v5.0.4`）：8 个测试文件、225 个用例全部通过（`43.85s`）。
+  - `cd web && DISABLE_ESLINT_PLUGIN='true' bun run build`：构建通过（`11.8s`）。
+- 已知基线（均未由本次合并引入，本次未改动）：
+  - `relay/image_handler_test.go` 的 `TestImageHelperStreamingBillsOnceAfterFinalUsage`：`sqlite.Open(":memory:")` 未配置 `SetMaxOpenConns(1)`，导致跨连接/异步写入报 `no such table: users`（`image_handler_test.go` 与 `image_handler.go` 在本次合并中均未变动）。
+  - `controller` 的 `TestRelayKeepAlive` 相关用例在无 Redis 测试环境下的既有空指针问题（同 `v1.1.220` 基线）。
+  - `oxlint` 在未改动的既有行报 4 条 error：`user-subscriptions-dialog.tsx`（`preserve-manual-memoization`、`set-state-in-effect`）、`tiered-pricing-editor.tsx:630`（`curly`，本地既有）、`model-mutate-drawer.tsx:129`（`incompatible-library`，上游既有）。
+
+#### 发布与工作流
+
+- 版本：`v1.1.222`（待提交与推送）
+- 标签：`v1.1.222`（待创建与推送）
+- 工作流监测（tag 触发）：待推送后跟踪回填。
