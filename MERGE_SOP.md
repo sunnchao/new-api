@@ -561,3 +561,62 @@
   - `Release (Linux, macOS, Windows)` — run `52090900364`（https://github.com/sunnchao/new-api/actions/runs/52090900364）：部分成功（整体 `failure`）。`Linux Release`（job `161069211377`，4m13s）与 `Windows Release`（job `161069211205`，7m46s）均一次性成功并已发布至 `v1.1.222` Release（https://github.com/sunnchao/new-api/releases/tag/v1.1.222，含 `new-api-v1.1.222`、`new-api-arm64-v1.1.222`、`new-api-v1.1.222.exe`、`checksums-linux.txt`、`checksums-windows.txt` 与 `THIRD-PARTY-LICENSES.md`）；`macOS Release`（job `161069211548`）因 GitHub 托管 macOS arm64 runner 容量不足未分配到机器（`steps: 0`，于 `2026-12-27T10:07:57Z` 满 15 分钟后 `cancelled`，报错 `The job was not acquired by Runner of type hosted even after multiple attempts`，附注 `Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.`），待 GitHub runner 容量恢复后可执行 `gh run rerun 52090900364 -R sunnchao/new-api --failed` 补齐 macOS 产物。
   - `Publish Docker image (Multi-arch)` — run `52090900400`（https://github.com/sunnchao/new-api/actions/runs/52090900400）：一次性全部成功（arm64 4m26s、amd64 5m42s 镜像构建推送与 Docker Hub 多架构 manifest 19s 均成功）。
   - `Build Electron App` — run `52090900425`（https://github.com/sunnchao/new-api/actions/runs/52090900425）：一次性全部成功（Windows 构建 5m44s 与 release 6s 均成功）。
+
+### 2026-12-27 — 合并 upstream/main 到 main_sunnchao（版本 v1.1.223）
+
+#### 基本轨迹
+
+- 合并提交：`c2cc80362` — `Merge upstream/main into main_sunnchao`
+- 合并前本地 HEAD：`fee0abc20`（`docs: record v1.1.222 workflow results in merge SOP`）
+- 上游 HEAD：`3a4325fe5`（`fix(relaykit): preserve tool cache boundaries and report dropped instruction media (#8831)`）
+- merge-base：`dd24eaedb`
+- 上一次上游同步：`ba69058c7`（将 `dd24eaedb` 合入本地 `bcf8e1787`）
+- 合并前本地独有提交（自上次同步以来）：
+  - `9533dfe6e` `docs: record v1.1.222 upstream merge in merge SOP`
+  - `fcc755b15` `chore(release): bump version to v1.1.222`
+  - `fee0abc20` `docs: record v1.1.222 workflow results in merge SOP`
+- 上游新增提交：1 个，涉及 3 个文件，`+239 / -60`
+- 合并提交相对本地第一父提交：3 个文件，`+239 / -60`
+
+#### 上游提交清单（`dd24eaedb..3a4325fe5`）
+
+- `3a4325fe5` fix(relaykit): preserve tool cache boundaries and report dropped instruction media (#8831)
+
+#### 冲突文件与解决方案
+
+- 本次合并无冲突文件（0 个冲突），上游变更仅涉及 `relaykit/relayconvert/` 下 3 个文件，与本地定制无重叠。
+
+#### 合并复核说明
+
+- 本次合并无新增或删除本地特性，未涉及计费、数据库迁移、认证、插件或前端变更，所有本地定制均完整保留。
+- 复核 `#8831` 变更摘要：
+  - `relaykit/relayconvert/internal/oai_chat/to_oai_responses_req.go`：将 Chat system/developer 指令消息扁平化为 Responses `instructions` 时，对被丢弃的非文本内容块上报 `unsupported_content_part`（带 `messages[i].content[j]` 路径）。
+  - `relaykit/relayconvert/internal/oai_responses/to_oai_chat_req.go`：引入 `pendingMarkedMedia` 与 `prefixChanged` 追踪，允许带 `prompt_cache_breakpoint` 的工具文本保持在被提升的尾部媒体之前；在媒体被省略/重排导致前缀变化或存在后续工具拆开时返回带索引的 `oaicache.InvalidBreakpoint`；校验带标记工具结果中的媒体（图片需 URL 或 data URL、音频需内联 WAV/MP3、文件不可省略），失败时返回 `types.ConversionLossError`。
+  - `relaykit/relayconvert/request_cache_test.go`：补充对应缓存边界与媒体校验单元测试（`+123` 行）。
+- 全量变更清单可用 `git diff --name-status fee0abc20 c2cc80362` 追溯。
+
+#### 验证结果
+
+- `gofmt -l` 与 `git diff --cached --check`：通过，无格式或空白错误、无残留冲突标记、无未跟踪临时文件。
+- 独立模块（`GOWORK=off go build ./... && GOWORK=off go test ./... -count=1`）：
+  - `relaykit`：全部包通过（`relayconvert` `3.148s`、`internal/oai_chat` `3.151s`、`internal/oai_responses` `3.074s`、`dto` `3.101s`、`match` `3.091s`、`types` `0.056s` 等）。
+  - `pluginkit`：通过（`3.397s`）。
+  - `tokenkit`：通过（`2.865s`）。
+- 根模块编译：`go build ./... && go test ./... -run '^$' -count=1`：全部包编译通过（初次执行因尚未生成前端产物 `web/dist/index.html` 触发 `embed` 报错，完成 `web` 构建后复测通过）。
+- 定向 Go 测试（均在 SQLite 测试库下运行；本次无 schema/migration 变更，未连接真实 MySQL / PostgreSQL 实例）：
+  - `go test ./relay/channel/openai ./relay/channel/claude ./relay/common ./relay/helper -count=1`：全部通过（`openai` `1.039s`、`claude` `0.930s`、`relay/common` `0.645s`、`relay/helper` `3.745s`）。
+  - `go test ./service -run 'Test.*Convert|Test.*Responses' -count=1`：通过（`1.036s`）。
+  - `go test ./controller -run 'Test.*Relay|Test.*Responses' -skip 'TestRelayKeepAlive' -count=1`：通过（`8.045s`）。
+  - `go test . -count=1`：通过（`0.952s`）。
+- 国际化与前端校验：
+  - 7 个 `web/src/i18n/locales/*.json`（`translation` 下各 7885 个键）与 `common/log_text.zh-CN.json`（879 个键、0 重复键）JSON 解析通过。
+  - `cd web && DISABLE_ESLINT_PLUGIN='true' bun run build`：构建通过（`5.18s`）。
+  - `cd web && bunx vitest run --project forks src/features/errors/__tests__/general-error.test.tsx`：1 个测试文件、7 个用例通过（`966ms`）。
+- 已知基线（未由本次合并引入，本次未改动）：
+  - `controller` 的 `TestRelayKeepAlive` 相关用例在无 Redis 测试环境下的既有空指针问题（同 `v1.1.220` 与 `v1.1.222` 基线）。
+
+#### 发布与工作流
+
+- 版本：`v1.1.223`（在合并记录提交之后通过 `chore(release): bump version to v1.1.223` 更新 `VERSION`）
+- 标签：`v1.1.223`（轻量 tag，打在版本提交上）
+- 推送与工作流监测：待发版推送后回填。
