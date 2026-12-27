@@ -6,6 +6,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/expr-lang/expr/ast"
@@ -60,6 +61,10 @@ type requestRuleCondition struct {
 // plugin billing policy can make that price apply to each image. Multiplier
 // rules continue to scale the chosen base cost.
 func ApplyRequestPricingRules(baseCost float64, payload string, request RequestInput, params TokenParams, trace *TraceResult) (float64, error) {
+	return applyRequestPricingRules(baseCost, payload, request, params, time.Now(), trace)
+}
+
+func applyRequestPricingRules(baseCost float64, payload string, request RequestInput, params TokenParams, now time.Time, trace *TraceResult) (float64, error) {
 	if strings.TrimSpace(payload) == "" {
 		return baseCost, nil
 	}
@@ -81,7 +86,7 @@ func ApplyRequestPricingRules(baseCost float64, payload string, request RequestI
 		if len(group.Conditions) == 0 {
 			continue
 		}
-		matched, err := requestRuleGroupMatches(group, request, headers, params)
+		matched, err := requestRuleGroupMatches(group, request, headers, params, now)
 		if err != nil {
 			return 0, err
 		}
@@ -236,9 +241,9 @@ func extractRequestRuleVars(node ast.Node, vars map[string]bool) {
 	}
 }
 
-func requestRuleGroupMatches(group requestRuleGroup, request RequestInput, headers map[string]string, params TokenParams) (bool, error) {
+func requestRuleGroupMatches(group requestRuleGroup, request RequestInput, headers map[string]string, params TokenParams, now time.Time) (bool, error) {
 	for _, cond := range group.Conditions {
-		matched, err := requestRuleConditionMatches(cond, request, headers, params)
+		matched, err := requestRuleConditionMatches(cond, request, headers, params, now)
 		if err != nil {
 			return false, err
 		}
@@ -249,10 +254,10 @@ func requestRuleGroupMatches(group requestRuleGroup, request RequestInput, heade
 	return true, nil
 }
 
-func requestRuleConditionMatches(cond requestRuleCondition, request RequestInput, headers map[string]string, params TokenParams) (bool, error) {
+func requestRuleConditionMatches(cond requestRuleCondition, request RequestInput, headers map[string]string, params TokenParams, now time.Time) (bool, error) {
 	switch strings.TrimSpace(cond.Source) {
 	case requestRuleSourceTime:
-		return matchTimeCondition(cond)
+		return matchTimeCondition(cond, now)
 	case requestRuleSourceHeader:
 		return matchStringCondition(headers[strings.ToLower(strings.TrimSpace(cond.Path))], cond, true)
 	case requestRuleSourceTokenGroup:
@@ -266,8 +271,8 @@ func requestRuleConditionMatches(cond requestRuleCondition, request RequestInput
 	}
 }
 
-func matchTimeCondition(cond requestRuleCondition) (bool, error) {
-	current, err := timeConditionValue(cond.TimeFunc, cond.Timezone)
+func matchTimeCondition(cond requestRuleCondition, now time.Time) (bool, error) {
+	current, err := timeConditionValue(cond.TimeFunc, cond.Timezone, now)
 	if err != nil {
 		return false, err
 	}
@@ -292,19 +297,19 @@ func matchTimeCondition(cond requestRuleCondition) (bool, error) {
 	}
 }
 
-func timeConditionValue(timeFunc, timezone string) (float64, error) {
-	now := timeInZone(timezone)
+func timeConditionValue(timeFunc, timezone string, now time.Time) (float64, error) {
+	local := timeInZone(now, timezone)
 	switch strings.TrimSpace(timeFunc) {
 	case "hour", "":
-		return float64(now.Hour()), nil
+		return float64(local.Hour()), nil
 	case "minute":
-		return float64(now.Minute()), nil
+		return float64(local.Minute()), nil
 	case "weekday":
-		return float64(now.Weekday()), nil
+		return float64(local.Weekday()), nil
 	case "month":
-		return float64(now.Month()), nil
+		return float64(local.Month()), nil
 	case "day":
-		return float64(now.Day()), nil
+		return float64(local.Day()), nil
 	default:
 		return 0, fmt.Errorf("unsupported time function %q", timeFunc)
 	}
