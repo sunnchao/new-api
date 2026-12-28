@@ -838,3 +838,57 @@
   - `Release (Linux, macOS, Windows)` — run `52272740165`（https://github.com/sunnchao/new-api/actions/runs/52272740165）：部分成功（整体 `failure`）。`Linux Release`（job `161653486364`，5m18s，含 amd64 无 AVX 启动校验、arm64、checksums 与 `THIRD-PARTY-LICENSES.md`）与 `Windows Release`（job `161653486284`，4m39s）均一次性成功并已发布至 `v1.1.226` Release（https://github.com/sunnchao/new-api/releases/tag/v1.1.226，含 `new-api-v1.1.226`、`new-api-arm64-v1.1.226`、`new-api-v1.1.226.exe`、`checksums-linux.txt`、`checksums-windows.txt` 与 `THIRD-PARTY-LICENSES.md`）；`macOS Release`（job `161653485925`）因 GitHub 托管 macOS arm64 runner 容量不足未分配到机器（`steps: 0`，于 `2026-12-28T10:23:39Z` 满 15m0s 后 `cancelled`，报错 `The job was not acquired by Runner of type hosted even after multiple attempts`，附注 `Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.`），待 GitHub runner 容量恢复后可执行 `gh run rerun 52272740165 -R sunnchao/new-api --failed` 补齐 macOS 产物。
   - `Publish Docker image (Multi Registries, native amd64+arm64)` — run `52272740028`（https://github.com/sunnchao/new-api/actions/runs/52272740028）：一次性全部成功（arm64 job `161653486551` 5m12s、amd64 job `161653486037` 11m48s 镜像构建推送与 Docker Hub 多架构 manifest job `161659938791` 0m18s 均成功）。
   - `Build Electron App` — run `52272740034`（https://github.com/sunnchao/new-api/actions/runs/52272740034）：整体 `success`（`build (windows-latest)` job `161653485350`，7m33s，已生成 workflow artifact `windows-build`，ID `18042040313`、277253387 bytes；`release` job `161657639878`，0m13s；产物目前仅保留在 Actions artifact 中，未出现在 GitHub Release 的 6 个附件列表中）。
+
+### 2026-12-28 — 合并 upstream/main 到 main_sunnchao（版本 v1.1.227）
+
+#### 基本轨迹
+
+- 合并提交：`daf8bd8de` — `Merge upstream/main into main_sunnchao`
+- 合并前本地 HEAD：`e44faa579`（`docs: record v1.1.226 workflow results in merge SOP`）
+- 上游 HEAD：`211c37e8e`（`feat(doubao): support Seedance 2.6, 2.6 Flash and large Seedream 5.5 images (#8674)`）
+- merge-base：`2f5262d56`
+- 上一次上游同步：`0e9a25d5b`（将 `2f5262d56` 合入本地 `70b85dcd1`）
+- 合并前本地独有提交（自上次同步以来）：
+  - `0438266f1` `docs: record v1.1.226 upstream merge in merge SOP`
+  - `f9be600e5` `chore(release): bump version to v1.1.226`
+  - `e44faa579` `docs: record v1.1.226 workflow results in merge SOP`
+- 上游新增提交：2 个（较巡检基线 `51e3b48e0` 外新增 `#8674`），涉及 2 个文件，`+201 / -53`
+- 合并提交相对本地第一父提交：2 个文件，`+201 / -53`
+- 上游最新 Tag / Release：仍为 `v1.0.0-rc.53`（发布于 `2026-12-17T16:10:30Z`，无新 Tag / Release）
+
+#### 上游提交清单（`2f5262d56..211c37e8e`）
+
+- `51e3b48e0` feat(doubao): support Seedance 2.5 Flash (#8351)
+- `211c37e8e` feat(doubao): support Seedance 2.6, 2.6 Flash and large Seedream 5.5 images (#8674)
+
+#### 冲突文件与解决方案
+
+- 本次合并无冲突文件（0 个冲突），改动仅涉及 `plugins/tasks/doubao/plugin.js` 与 `plugins/doubao_responses_test.go`，与本地定制无重叠。
+
+#### 合并复核说明
+
+- 本次合并无新增或删除本地特性，未涉及前端、i18n、认证或数据库 schema/SQL 变更。
+- 已按强制门禁通读 `.agents/rules/billing.md` 与 `pluginkit/v1.md`，核对插件元数据描述规范与计费安全不变量：
+  - 豆包插件 `meta.version` 由 `1.5.1` 升至 `1.6.0`；新增 `images_above_2k` 字段描述（`Image generation surcharge unit price (above 2K)` / `图片生成补差单价（2K 以上）`）及 `unitLabel` 符合 `pluginkit/v1.md` 命名规范。
+  - `#8351` 与 `#8674` 新增 `doubao-seedance-2-5-flash-261115`（`480p`/`720p`）、`doubao-seedance-2-6-261215`（`720p`/`1080p`/`4k`）与 `doubao-seedance-2-6-flash-261215`（`480p`/`720p`/`1080p`），通过 `videoDuration` 校验时长为 `-1` 或 `[4, 30]` 整数且 `-1` 时预扣最大时长 `30s`（忽略 `metadata.frames`）；通过 `sizePixels` 按像素面积归一分辨率，并以 `declaredVideoModel(ctx)` 统一能力配置与 `videoInputRatio`（避免 Ark Endpoint ID 错配参考视频系数）。
+  - Seedream 5.5 `maxPixels` 提升至 `8294400`，新增 `surchargeAbovePixels: 4630000` 与 `images_above_2k`（`images_above_1_5k` 的子集，旧表达式仍按基础价计一次，新表达式仅累加超 2K 补差），单次按量调用仍计 1 张，完成后按实际返回 `data[].size` 结算。
+- 全量变更清单可用 `git diff --name-status e44faa579 daf8bd8de` 追溯。
+
+#### 验证结果
+
+- 格式与空白：`gofmt -l plugins/doubao_responses_test.go` 与 `git diff --cached --check` 均通过（空输出，无格式/空白错误、无冲突标记）。
+- 根模块编译：`go build ./... && go test ./... -run '^$' -count=1` 全部包编译通过（复用已有 `web/dist/index.html`）。
+- 定向与插件 Go 测试（SQLite/内存测试环境；本次无数据库 schema/SQL 变更，所有已运行测试均无 `SKIP`）：
+  - `go test ./plugins -run 'TestDoubao' -v -count=1`：`PASS`（`0.860s`）。
+  - `go test ./plugins -count=1`：`PASS`（`1.343s`）。
+  - `go test ./pkg/jsplugin -count=1`：`PASS`（`0.519s`）。
+  - `cd pluginkit && GOWORK=off go build ./... && GOWORK=off go test ./... -count=1`：`PASS`（`2.861s`）。
+  - `go test ./controller -run 'Test.*TaskPlugin|Test.*Native' -count=1`：`PASS`（`1.661s`）。
+  - `go test . -count=1`：`PASS`（`0.845s`）。
+- 工作区检查：无未跟踪测试残留文件。
+
+#### 发布与工作流
+
+- 版本：`v1.1.227`（在合并记录提交之后通过 `chore(release): bump version to v1.1.227` 更新 `VERSION`）
+- 标签：`v1.1.227`（轻量 tag，打在版本提交上）
+- 推送：待推送至 `origin` 后补记工作流监测结果。
