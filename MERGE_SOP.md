@@ -896,3 +896,56 @@
   - `Release (Linux, macOS, Windows)` — run `52302318233`（https://github.com/sunnchao/new-api/actions/runs/52302318233）：部分成功（整体 `failure`）。`Linux Release`（job `161751985531`，4m30s，含 amd64 无 AVX 启动校验、arm64、checksums 与 `THIRD-PARTY-LICENSES.md`）与 `Windows Release`（job `161751985846`，7m08s）均一次性成功并已发布至 `v1.1.227` Release（https://github.com/sunnchao/new-api/releases/tag/v1.1.227，含 `new-api-v1.1.227`、`new-api-arm64-v1.1.227`、`new-api-v1.1.227.exe`、`checksums-linux.txt`、`checksums-windows.txt` 与 `THIRD-PARTY-LICENSES.md`）；`macOS Release`（job `161751986027`）因 GitHub 托管 macOS arm64 runner 容量不足未分配到机器（`steps: 0`，于 `2026-12-28T13:28:01Z` 满 15m01s 后 `cancelled`，报错 `The job was not acquired by Runner of type hosted even after multiple attempts`，附注 `Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.`），待 GitHub runner 容量恢复后可执行 `gh run rerun 52302318233 -R sunnchao/new-api --failed` 补齐 macOS 产物。
   - `Publish Docker image (Multi-arch)` — run `52302318299`（https://github.com/sunnchao/new-api/actions/runs/52302318299）：一次性全部成功（arm64 job `161751985683` 5m40s、amd64 job `161751986114` 5m29s 镜像构建推送与 Docker Hub 多架构 manifest job `161755250623` 0m18s 均成功）。
   - `Build Electron App` — run `52302318124`（https://github.com/sunnchao/new-api/actions/runs/52302318124）：整体 `success`（`build (windows-latest)` job `161751985047`，8m14s，已生成 workflow artifact `windows-build`，ID `18052902874`、277256402 bytes；`release` job `161756688283`，0m09s；产物目前仅保留在 Actions artifact 中，未出现在 GitHub Release 的 6 个附件列表中）。
+
+### 2026-12-28 — 合并 upstream/main 到 main_sunnchao（版本 v1.1.228）
+
+#### 基本轨迹
+
+- 合并提交：`8cde13f0c` — `Merge upstream/main into main_sunnchao`
+- 合并前本地 HEAD：`8fa05ffa7`（`docs: record v1.1.227 workflow results in merge SOP`）
+- 上游 HEAD：`06d1b71de`（`fix(monitor): 计算宿主机 CPU 使用率时不把 iowait 算作占用 (#8849)`）
+- merge-base：`211c37e8e`
+- 上一次上游同步：`daf8bd8de`（将 `211c37e8e` 合入本地 `e44faa579`）
+- 合并前本地独有提交（自上次同步以来）：
+  - `3abc88f01` `docs: record v1.1.227 upstream merge in merge SOP`
+  - `24c403e5b` `chore(release): bump version to v1.1.227`
+  - `8fa05ffa7` `docs: record v1.1.227 workflow results in merge SOP`
+- 上游新增提交：2 个，涉及 4 个文件，`+85 / -8`
+- 合并提交相对本地第一父提交：4 个文件，`+85 / -8`
+- 上游最新 Tag / Release：仍为 `v1.0.0-rc.53`（发布于 `2026-12-17T16:10:30Z`，无新 Tag / Release）
+
+#### 上游提交清单（`211c37e8e..06d1b71de`）
+
+- `f8c61286e` fix(doubao): keep layer metadata in openai image responses (#8853)
+- `06d1b71de` fix(monitor): 计算宿主机 CPU 使用率时不把 iowait 算作占用 (#8849)
+
+#### 冲突文件与解决方案
+
+- 本次合并无冲突文件（0 个冲突），改动仅涉及 `common/system_monitor.go`、`common/system_monitor_test.go`、`plugins/tasks/doubao/plugin.js` 与 `plugins/doubao_responses_test.go`，与本地定制无重叠。
+
+#### 合并复核说明
+
+- 本次合并无新增或删除本地特性，未涉及前端、i18n、认证或数据库 schema/SQL 变更。
+- `#8853`（豆包 OpenAI 图片协议响应）：已通读 `pluginkit/v1.md` 与 `.agents/rules/billing.md`；本次仅在 `plugins/tasks/doubao/plugin.js` 的 `protocols.openai_image.render` 中将 `{ url: trimmed(item.url) }` 改为 `Object.assign({}, item, { url: trimmed(item.url) })`，以保留 Ark 返回的图层元数据（如 `size`、`z_index`、`name`、`bounding_box`），未改动 `meta`、`usageSchema` 或计费结算逻辑；`plugins/doubao_responses_test.go` 同步更新断言覆盖 Ark 字段。
+- `#8849`（宿主机 CPU 使用率监控）：`common/system_monitor.go` 新增 `hostCPUUsage` 记录上次 `cpu.Times(false)` 采样基线，替换原 `cpu.Percent(0, false)`，计算区间占用率时排除 `iowait`（等待磁盘的空闲时间），对内核可能小幅回退的 `iowait`/`idle` 差值按 `max(0, ...)` 归零，保留 `steal` 计入占用且不重复累加 `guest`/`guestNice`（首次采样仅建基线）；`common/system_monitor_test.go` 新增 `TestHostCPUUsage` 6 组表驱动用例。
+- 全量变更清单可用 `git diff --name-status 8fa05ffa7 8cde13f0c` 追溯。
+
+#### 验证结果
+
+- 格式与空白：`gofmt -l common/system_monitor.go common/system_monitor_test.go plugins/doubao_responses_test.go` 与 `git diff --cached --check` 均通过（空输出，无格式/空白错误、无冲突标记）。
+- 根模块编译：`go build ./... && go test ./... -run '^$' -count=1` 全部包编译通过（复用已有 `web/dist/index.html`）。
+- 定向与包测试（无数据库 schema/SQL 变更，所有运行测试均退出码 0）：
+  - `go test ./common -run 'TestHostCPUUsage|TestContainer|TestSystemOverload' -v -count=1`：`PASS`（`0.442s`，含 `TestHostCPUUsage` 6/6 子用例）。
+  - `go test ./common -count=1`：`PASS`（`1.624s`）。
+  - `go test ./plugins -run 'TestDoubao' -v -count=1`：`PASS`（`0.862s`，含 `TestDoubaoOpenAIImageProtocol/render_returns_the_delivered_images_with_their_Ark_fields`）。
+  - `go test ./plugins -count=1`：`PASS`（`1.358s`）。
+  - `go test ./pkg/jsplugin -count=1`：`PASS`（`0.519s`）。
+  - `cd pluginkit && GOWORK=off go build ./... && GOWORK=off go test ./... -count=1`：`PASS`（`4.192s`）。
+  - `go test . -count=1`：`PASS`（`0.833s`）。
+- 工作区检查：无未跟踪测试残留文件。
+
+#### 发布与工作流
+
+- 版本：`v1.1.228`（在合并记录提交之后通过 `chore(release): bump version to v1.1.228` 更新 `VERSION`）
+- 标签：`v1.1.228`（轻量 tag，打在版本提交上）
+- 推送：待推送至 `origin` 后补记工作流监测结果。
