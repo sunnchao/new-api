@@ -780,3 +780,57 @@
   - `Release (Linux, macOS, Windows)` — run `52245279894`（https://github.com/sunnchao/new-api/actions/runs/52245279894）：部分成功（整体 `failure`）。`Linux Release`（job `161563798034`，4m14s，含 amd64 无 AVX 启动校验、arm64、checksums 与 `THIRD-PARTY-LICENSES.md`）与 `Windows Release`（job `161563797543`，6m24s）均一次性成功并已发布至 `v1.1.225` Release（https://github.com/sunnchao/new-api/releases/tag/v1.1.225，含 `new-api-v1.1.225`、`new-api-arm64-v1.1.225`、`new-api-v1.1.225.exe`、`checksums-linux.txt`、`checksums-windows.txt` 与 `THIRD-PARTY-LICENSES.md`）；`macOS Release`（job `161563797846`）因 GitHub 托管 macOS arm64 runner 容量不足未分配到机器（`steps: 0`，于 `2026-12-28T07:23:48Z` 满 15m0s 后 `cancelled`，报错 `The job was not acquired by Runner of type hosted even after multiple attempts`，附注 `Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.`），待 GitHub runner 容量恢复后可执行 `gh run rerun 52245279894 -R sunnchao/new-api --failed` 补齐 macOS 产物。
   - `Publish Docker image (Multi-arch)` — run `52245279905`（https://github.com/sunnchao/new-api/actions/runs/52245279905）：一次性全部成功（arm64 job `161563798053` 5m42s、amd64 job `161563797730` 6m56s 镜像构建推送与 Docker Hub / GHCR 多架构 manifest job `161566974391` 15s 均成功）。
   - `Build Electron App` — run `52245279877`（https://github.com/sunnchao/new-api/actions/runs/52245279877）：整体 `success`（`build (windows-latest)` job `161563797930`，7m47s，已生成 workflow artifact `windows-build`，ID `18029484053`、277322762 bytes；`release` job `161567326002`，16s；产物目前仅保留在 Actions artifact 中，未出现在 GitHub Release 的 6 个附件列表中）。
+
+### 2026-12-28 — 合并 upstream/main 到 main_sunnchao（版本 v1.1.226）
+
+#### 基本轨迹
+
+- 合并提交：`0e9a25d5b` — `Merge upstream/main into main_sunnchao`
+- 合并前本地 HEAD：`70b85dcd1`（`docs: record v1.1.225 workflow results in merge SOP`）
+- 上游 HEAD：`2f5262d56`（`fix(channel): paginate channel search by tag in tag mode (#8851)`）
+- merge-base：`9fd2b450f`
+- 上一次上游同步：`06f56b5a0`（将 `9fd2b450f` 合入本地 `31821cc0a`）
+- 合并前本地独有提交（自上次同步以来）：
+  - `7eadc5804` `docs: record v1.1.225 upstream merge in merge SOP`
+  - `61a251bd2` `chore(release): bump version to v1.1.225`
+  - `70b85dcd1` `docs: record v1.1.225 workflow results in merge SOP`
+- 上游新增提交：1 个，涉及 3 个文件，`+134 / -248`
+- 合并提交相对本地第一父提交：3 个文件，`+134 / -248`
+- 上游最新 Tag / Release：仍为 `v1.0.0-rc.53`（发布于 `2026-12-17T16:10:30Z`，无新 Tag / Release）
+
+#### 上游提交清单（`9fd2b450f..2f5262d56`）
+
+- `2f5262d56` fix(channel): paginate channel search by tag in tag mode (#8851)
+
+#### 冲突文件与解决方案
+
+- 本次合并无冲突文件（0 个冲突）；`model/channel.go` 自动合并通过，上游改动（第 470 与 1122 行附近）与本地新增函数（第 327–349 行）互不重叠。
+
+#### 合并复核说明
+
+- 本次合并无新增或删除本地特性，未涉及前端、i18n、计费、认证、插件或数据库 schema/migration 变更。
+- 复核 `model/channel.go` 确认本地定制 `Channel.ContainsGroup` 与 `ApplyGroupFilter` 完整保留；全仓确认无残留调用已移除的 `model.SearchChannels`、`model.SearchTags` 或 `buildChannelListQuery`。
+- 复核 `#8851` 变更摘要：
+  - `model/channel.go`：移除 `SearchChannels`、`SearchTags`，新增 `ApplyChannelSearchFilter(query, keyword, model, tagMode)`（在 tag 模式下通过 `tag IN (subquery)` 选出匹配渠道所属的全部非空 tag）。
+  - `controller/channel.go`：统一 `GetAllChannels` 与 `SearchChannels` 到共享的 `listChannels`，使用一致的筛选后 `type_counts`、tag 总数与分页排序，在计算 offset 前校验页码边界（`int64(pageInfo.Page-1) <= (total-1)/int64(pageInfo.PageSize)`）避免超大页码整数溢出，并一次性拉取当前页所选 tag 的全部渠道。
+  - `controller/channel_test_internal_test.go`：新增 `TestChannelTagPagination`（覆盖 SQLite/MySQL/PostgreSQL、分组/状态/类型筛选、tag 内排序、越界页码、超大 offset 与普通搜索）。
+- 数据库兼容说明（`AGENTS.md`）：`model/channel.go` 与 `controller/channel.go` 修改了 SQL 查询逻辑，已在本地嵌入式 SQLite `3.50.4`（`github.com/glebarez/sqlite v1.11.0` / `modernc.org/sqlite v1.40.1`；宿主机 CLI `sqlite3` 为 `3.54.0`）下通过全部 8 个 `TestChannelTagPagination/sqlite` 子用例。当前宿主机未安装 `mysql` / `psql` 客户端且 OrbStack Docker 守护进程未运行（`docker.sock` 不存在），未能连接真实 MySQL / PostgreSQL 实例运行对应子测试，真实双库验证待后续具备环境时补测。
+- 全量变更清单可用 `git diff --name-status 70b85dcd1 0e9a25d5b` 追溯。
+
+#### 验证结果
+
+- 格式与空白：`gofmt -l`（所有变更 `.go` 文件）与 `git diff --cached --check` 均通过（空输出，无格式/空白错误、无冲突标记）。
+- 根模块编译：`go build ./... && go test ./... -run '^$' -count=1` 全部包编译通过。
+- 定向 Go 测试（SQLite `3.50.4` 测试环境）：
+  - `go test ./controller -run 'TestChannelTagPagination' -v -count=1`：`PASS`（`0.982s`）；`sqlite` 8/8 子用例全部通过（`list`、`first_tag`、`second_tag`、`past_last_tag`、`overflowing_offset`、`no_matches`、`sort_within_tags`、`individual_channels`）；`mysql` 与 `postgres` 因未设置 `TEST_MYSQL_DSN` / `TEST_POSTGRES_DSN` 按预期 `SKIP`。
+  - `go test ./controller -run 'Test.*Channel' -count=1`：`PASS`（`2.675s`）。
+  - `go test ./model -run 'Test.*Channel' -count=1`：`PASS`（`0.765s`）。
+  - `go test ./router -count=1`：`PASS`（`10.029s`）。
+  - `go test . -count=1`：`PASS`（`0.818s`）。
+- 工作区检查：无未跟踪测试残留文件。
+
+#### 发布与工作流
+
+- 版本：`v1.1.226`（在合并记录提交之后通过 `chore(release): bump version to v1.1.226` 更新 `VERSION`）
+- 标签：`v1.1.226`（轻量 tag，打在版本提交上）
+- 推送：待推送至 `origin` 后补记工作流监测结果。
