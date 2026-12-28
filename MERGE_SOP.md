@@ -696,3 +696,83 @@
   - `Release (Linux, macOS, Windows)` — run `52115916399`（https://github.com/sunnchao/new-api/actions/runs/52115916399）：部分成功（整体 `failure`）。`Linux Release`（job `161149359983`，3m59s，含 amd64 无 AVX 启动校验、arm64、checksums 与 `THIRD-PARTY-LICENSES.md`）与 `Windows Release`（job `161149360461`，5m57s）均一次性成功并已发布至 `v1.1.224` Release（https://github.com/sunnchao/new-api/releases/tag/v1.1.224，含 `new-api-v1.1.224`、`new-api-arm64-v1.1.224`、`new-api-v1.1.224.exe`、`checksums-linux.txt`、`checksums-windows.txt` 与 `THIRD-PARTY-LICENSES.md`）；`macOS Release`（job `161149360449`）因 GitHub 托管 macOS arm64 runner 容量不足未分配到机器（`steps: 0`，于 `2026-12-27T13:45:50Z` 满 15m1s 后 `cancelled`，报错 `The job was not acquired by Runner of type hosted even after multiple attempts`，附注 `Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.`），待 GitHub runner 容量恢复后可执行 `gh run rerun 52115916399 -R sunnchao/new-api --failed` 补齐 macOS 产物。
   - `Publish Docker image (Multi-arch)` — run `52115916484`（https://github.com/sunnchao/new-api/actions/runs/52115916484）：一次性全部成功（arm64 6m03s、amd64 6m32s 镜像构建推送与 Docker Hub / GHCR 多架构 manifest 18s 均成功）。
   - `Build Electron App` — run `52115916414`（https://github.com/sunnchao/new-api/actions/runs/52115916414）：整体 `success`（`build (windows-latest)` job `161149360419`，8m18s，已生成 workflow artifact `windows-build`，ID `17978443487`、277290131 bytes；`release` job `161152553096`，9s，因 `softprops/action-gh-release` 的既有 `windows-build/*` 匹配规则未命中文件，产物仅保留在 Actions artifact 中，未附加到 GitHub Release 页面）。
+
+### 2026-12-28 — 合并 upstream/main 到 main_sunnchao（版本 v1.1.225）
+
+#### 基本轨迹
+
+- 合并提交：`06f56b5a0` — `Merge upstream/main into main_sunnchao`
+- 合并前本地 HEAD：`31821cc0a`（`docs: record v1.1.224 workflow results in merge SOP`）
+- 上游 HEAD：`9fd2b450f`（`perf(requestplugin): reuse moego for inline media scanning (#8842)`）
+- merge-base：`5fde6b4f9`
+- 上一次上游同步：`f60dd73ee`（将 `5fde6b4f9` 合入本地 `c2884127f`）
+- 合并前本地独有提交（自上次同步以来）：
+  - `ee93f2e5f` `docs: record v1.1.224 upstream merge in merge SOP`
+  - `2d8f0ca30` `chore(release): bump version to v1.1.224`
+  - `31821cc0a` `docs: record v1.1.224 workflow results in merge SOP`
+- 上游新增提交：7 个（较 2026-12-28 14:01 监控基线 `5fde6b4..2bca76e` 的 4 个提交外又新增 3 个），涉及 96 个文件，`+2866 / -577`
+- 合并提交相对本地第一父提交：96 个文件，`+2874 / -589`
+- 上游最新 Tag / Release：仍为 `v1.0.0-rc.53`（无新 Tag / Release）
+
+#### 上游提交清单（`5fde6b4f9..9fd2b450f`）
+
+- `dbab440a1` fix(relay): guard explicit prompt caching by upstream endpoint and model (#8835)
+- `5c74c2039` fix(models): 在管理列表分别显示默认价格与服务方独立定价 (#8792)
+- `e38e883f7` fix(pricing): 避免未配置的普通价格遮盖任务定价 (#8791)
+- `2bca76e42` fix(pricing): 按渠道绑定筛选模型广场的同名任务服务方 (#8790)
+- `def9153f5` fix(api): support dashboard writes on CDNs that block PATCH and DELETE (#8844)
+- `ec2452faf` fix(requestplugin): skip buffering disabled built-in reply checks (#8836)
+- `9fd2b450f` perf(requestplugin): reuse moego for inline media scanning (#8842)
+
+#### 冲突文件与解决方案
+
+| 文件 | 解决方案 |
+| --- | --- |
+| `router/api-router.go` | 两处冲突均同时保留上游 `registerDashboardWrite`（PATCH/DELETE 兼容 POST 别名）与本地订阅管理路由：`subscriptionAdminRoute` 保留 `DELETE /plans/:id`、`POST /user_subscriptions/:id/renew`、`POST /user_subscriptions/:id/activate`、`GET /all`，同时将 `PATCH /plans/:id` 改为 `/plans/:id/status` 别名、将 `DELETE /user_subscriptions/:id` 改为 `/user_subscriptions/:id/delete` 别名。 |
+| `web/src/features/pricing/components/model-price-cell.tsx` | 采用上游 `visible` 收集与 `visible.map` 逻辑（将 `secondaryEntries` 中 `unit === 'request' && field === 'constant'` 的附加费纳入渲染，避免与 `u("constant")` 用量字段冲突并支持区间显示与稳定 `key`），移除本地原有的重复 `additionalCharge` 推入块；同时保留本地 `group: options.selectedGroup || 'default'` 与 `formatPrice`/`formatRequestPrice` 参数签名。 |
+| `web/src/features/pricing/components/pricing-columns.tsx` | 保留本地 `getModelListPricingContext` 与 `StatusBadge` + `ModelBillingModeBadge` 双徽标展示，引入 `withBasePricing` 并将 `ModelBillingModeBadge` 的 `model` 改为 `withBasePricing(row.original, options.selectedGroup)`，为数组元素补充 `key='quota'` / `key='mode'` 以消除 `react(jsx-key)` 警告。 |
+
+#### 合并复核说明
+
+- 本次合并无新增或删除本地特性，全部 7 个 `web/src/i18n/locales/*.json` 自动合并通过（各新增 `"No available price"`，7886 个键、0 重复键）。
+- 重叠文件语义适配与复核：
+  - `controller/pricing.go`：保留本地 `pricingOptionKeys`、`getPricingOptions()`、订阅解锁分组及非管理员隐藏 `UserUnselectableGroups` 逻辑；采用上游 `filterPricingByUsableGroups` 与 `usablePricingGroups`，并在 `!item.OrdinaryPricing && len(item.BillingPluginVariants) == 0` 分支补充清空 `item.ImageSpecPrice = nil`，防止无普通报价时泄露按图规格价。
+  - `model/pricing.go`：自动合并结果同时保留本地 `ImageSpecPrice`（字段与 `GetImageSpecPriceCopy` 赋值）及上游 `BillingPluginUsageSchemas`、`OrdinaryPricingGroups`、`PriceUnavailable`、`PricingPluginVariant.EnableGroups`、`sharedGroups`/`ordinaryGroups`/`bindings` 逻辑。
+  - `web/src/features/pricing/components/model-card.tsx`：将本地 `additionalChargeEntry` 查询收紧为 `dynamicSummary?.secondaryEntries.find((entry) => entry.unit === 'request' && entry.field === 'constant') ?? null`，展示改为 `{additionalChargeEntry.formattedRange ?? additionalChargeEntry.formatted}`，与上游 `u("constant")` 消歧及区间定价保持一致；保留 `group` 与 `useProviderGroups`、`model={model}`、`No available price`。
+  - `web/src/features/pricing/components/cached-price-cell.tsx`、`web/src/features/pricing/lib/dynamic-price.ts`、`web/src/features/pricing/components/pricing-sidebar.tsx`、`web/src/features/pricing/components/model-details.tsx`、`web/src/features/pricing/types.ts`、`web/src/features/subscriptions/api.ts`、`web/src/features/keys/api.ts`、`web/src/features/profile/api.ts`、`middleware/access_token_routes.go`、`middleware/audit.go`、`model/option.go`、`pluginkit/v1.md`、`router/access_token_scope_test.go`：均确认自动合并完整保留双方逻辑（`patchPlanStatus` 已无残留引用，统一改为 `updatePlanStatus`；`pluginkit/v1.md` 保留本地 `sunburst` 计费策略段并合入上游内置回复检查跳过说明）。
+- 安全合规复核（OWASP）：`#8844` 新增的控制台 `POST` 别名严格复用原有鉴权/CSRF/审计链，对应 OWASP ASVS v4.0.3 V4.1/V4.2（访问控制与范围校验）、V3.5/V4.2.2（跨站 form-POST 拒绝）、V2.2/V3.7（敏感操作 `SECURITY_PROOF_REQUIRED` 再认证与 `AUTH_SESSION_REQUIRED` 会话校验）及无敏感值审计记录；已由 `TestDashboardPOSTAliases` 与 `TestDashboardPOSTAuthorizationAndAudit` 回归验证通过。
+- 数据库兼容说明（`AGENTS.md`）：`model/ability.go` 新增 `CASE WHEN channels.type IN (?, ?) THEN channels.setting END as task_setting` 查询已在本地 SQLite `3.54.0` 测试库验证通过；当前宿主机无 `mysql` / `psql` 客户端且 OrbStack Docker 守护进程未运行，未能连接真实 MySQL / PostgreSQL 实例执行联调，需在后续具备双库环境时补测。
+- 全量变更清单可用 `git diff --name-status 31821cc0a 06f56b5a0` 追溯。
+
+#### 验证结果
+
+- 冲突标记与格式：`git diff --check` 通过（`DIFF_CHECK=OK`），无残留冲突标记（`NO_CONFLICT_MARKERS`），`gofmt -w` 后无未格式化 Go 文件。
+- 独立模块（`GOWORK=off go build ./... && GOWORK=off go test ./... -count=1`）：
+  - `relaykit`：全部包通过（`dto` `2.113s`、`match` `2.122s`、`relayconvert` `2.220s`、`convmeta` `2.076s`、`claude_messages` `2.061s`、`gemini_chat` `2.072s`、`oai_chat` `1.788s`、`oai_responses` `1.628s`、`shared/claude` `1.632s`、`toolconv` `1.222s`、`kitutil` `0.331s`、`reasoning` `0.323s`、`types` `0.315s`）。
+  - `pluginkit`：通过（`2.439s`）。
+  - `tokenkit`：通过（`0.668s`）。
+- 国际化与前端校验：
+  - 7 个 `web/src/i18n/locales/*.json`（各 7886 个键、0 重复键，均含 `"No available price"`）与 `common/log_text.zh-CN.json`（879 个键、0 重复键）JSON 解析通过。
+  - `cd web && bunx oxfmt -c .oxfmtrc.json --write/--check`（3 个手动合并文件 `model-price-cell.tsx`、`pricing-columns.tsx`、`model-card.tsx`）：通过（`OXFMT_OK`）。
+  - `cd web && bunx oxlint`（13 个变更前端文件）：0 errors、9 warnings（均为 `pricing-columns.tsx` 既有未使用导入/变量；原 `react(jsx-key)` 警告已消除）。
+  - `cd web && bunx vitest run <23 affected test files>`：18 个测试文件通过、5 个测试文件失败（382 passed / 22 failed / 6 unhandled errors，详见下方已知基线；`task-price-display.test.tsx` 34/34、`model-listing.test.tsx` 29/29、`pricing-controls.test.tsx` 21/21、`sorting.test.ts` 16/16、`detail-preview.test.tsx` 34/34、`delete-requests.test.ts` 1/1、`plugin-pricing.test.tsx` 19/19、`routing.test.tsx` 36/36、`settings.test.tsx` 16/16、`account-security.test.tsx` 17/17、`performance.test.tsx` 1/1、`log-settings.test.tsx` 6/6、`plugins-table.test.tsx` 18/18 均全部通过）。
+  - `cd web && bun check -b`：103 errors / 41 files（基线既有，低于 `v1.1.217` 的 108 errors）；手动合并的 `model-price-cell.tsx`、`model-card.tsx`、`cached-price-cell.tsx`、`dynamic-price.ts`、`subscriptions/api.ts` 均为 0 TS 错误（`pricing-columns.tsx` 7 条与 `pricing-table.tsx` 1 条为既有 `HEAD` 问题）。
+  - `cd web && DISABLE_ESLINT_PLUGIN='true' bun run build`：构建通过（`14.4s`）。
+- 根模块编译与定向 Go 测试（SQLite `3.54.0` 测试环境）：
+  - `go build ./... && go test ./... -run '^$' -count=1`：全部包编译通过。
+  - `go test ./common ./middleware ./router ./plugins ./relay/requestplugin ./setting/request_plugin_setting -count=1`：全部通过（`common` `2.107s`、`middleware` `2.530s`、`router` `10.419s`、`plugins` `1.553s`、`relay/requestplugin` `2.386s`）。
+  - `go test ./model -run 'Test.*Pricing|Test.*Option|Test.*Ability' -count=1`：通过（`0.927s`）。
+  - `go test ./controller -run 'Test.*Model|Test.*Pricing|Test.*Setup' -count=1`：通过（`3.379s`）。
+  - `go test ./relay -skip 'TestImageHelperStreamingBillsOnceAfterFinalUsage' -count=1`：通过（`1.026s`）。
+  - `go test . -count=1`：通过（`0.821s`）。
+- 已知基线（均未由本次合并引入，本次未改动）：
+  - `web/src/lib/utils.js`（与 `utils.ts` 并存的旧文件，未导出 `getPageNumbers`）导致 Vitest 下 `DataTablePagination` 报 `getPageNumbers is not a function`，影响 `system-tasks-panel.test.tsx`（6 例）、`access-tokens-card.test.tsx`（2 例）、`model-cards.test.tsx` 中 2 个 table 用例以及单独复测的 `pricing-sync.test.tsx`（15 failed / 12 passed）。
+  - `model-cards.test.tsx:810`（`switches the card grid to three columns at the xl breakpoint instead of 2xl`）：`closest('.grid')` 命中 `CardHeader` 自身 `.grid` 类。
+  - `save-errors.test.tsx`（2 例）：本地 `model-pricing-sheet.tsx` 请求 `GET /api/group/`，未在上游测试 mock 路由中声明。
+  - `editor-currency.test.tsx`（9 例）：本地既有 `PricingCurrency` 与 `Record<string, number>` 类型不匹配（见 `model-pricing-panel.tsx:149`、`pricing-conversion-dialog.tsx:71`）。
+
+#### 发布与工作流
+
+- 版本：`v1.1.225`（在合并记录提交之后通过 `chore(release): bump version to v1.1.225` 更新 `VERSION`）
+- 标签：`v1.1.225`（轻量 tag，打在版本提交上）
+- 推送：待推送至 `origin` 后补记工作流监测结果。
