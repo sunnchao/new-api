@@ -41,6 +41,7 @@ import {
   formatModelListTokenPrice,
   getModelListPricingContext,
 } from '../lib/model-list-price'
+import { withBasePricing } from '../lib/plugin-pricing'
 import { stripTrailingZeros } from '../lib/price'
 import type { PricingModel, TokenUnit } from '../types'
 import { CachedPriceCell } from './cached-price-cell'
@@ -118,12 +119,17 @@ export function usePricingColumns(
           Boolean(pricingContext.requestPriceDisplay) || !isTokenBased
         return [
           <StatusBadge
+            key='quota'
             label={isRequestBased ? t('Request') : t('Token')}
             variant={isRequestBased ? 'neutral' : 'info'}
             copyable={false}
             className='-ml-1.5'
           />,
-          <ModelBillingModeBadge model={row.original} className='-ml-1.5' />
+          <ModelBillingModeBadge
+            key='mode'
+            model={withBasePricing(row.original, options.selectedGroup)}
+            className='-ml-1.5'
+          />,
         ]
       },
       size: 110,
