@@ -891,4 +891,8 @@
 
 - 版本：`v1.1.227`（在合并记录提交之后通过 `chore(release): bump version to v1.1.227` 更新 `VERSION`）
 - 标签：`v1.1.227`（轻量 tag，打在版本提交上）
-- 推送：待推送至 `origin` 后补记工作流监测结果。
+- 推送：`main_sunnchao` 分支与 `v1.1.227` tag（`24c403e5b`）推送至 `origin`
+- 工作流监测（tag 触发）：
+  - `Release (Linux, macOS, Windows)` — run `52302318233`（https://github.com/sunnchao/new-api/actions/runs/52302318233）：部分成功（整体 `failure`）。`Linux Release`（job `161751985531`，4m30s，含 amd64 无 AVX 启动校验、arm64、checksums 与 `THIRD-PARTY-LICENSES.md`）与 `Windows Release`（job `161751985846`，7m08s）均一次性成功并已发布至 `v1.1.227` Release（https://github.com/sunnchao/new-api/releases/tag/v1.1.227，含 `new-api-v1.1.227`、`new-api-arm64-v1.1.227`、`new-api-v1.1.227.exe`、`checksums-linux.txt`、`checksums-windows.txt` 与 `THIRD-PARTY-LICENSES.md`）；`macOS Release`（job `161751986027`）因 GitHub 托管 macOS arm64 runner 容量不足未分配到机器（`steps: 0`，于 `2026-12-28T13:28:01Z` 满 15m01s 后 `cancelled`，报错 `The job was not acquired by Runner of type hosted even after multiple attempts`，附注 `Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.`），待 GitHub runner 容量恢复后可执行 `gh run rerun 52302318233 -R sunnchao/new-api --failed` 补齐 macOS 产物。
+  - `Publish Docker image (Multi-arch)` — run `52302318299`（https://github.com/sunnchao/new-api/actions/runs/52302318299）：一次性全部成功（arm64 job `161751985683` 5m40s、amd64 job `161751986114` 5m29s 镜像构建推送与 Docker Hub 多架构 manifest job `161755250623` 0m18s 均成功）。
+  - `Build Electron App` — run `52302318124`（https://github.com/sunnchao/new-api/actions/runs/52302318124）：整体 `success`（`build (windows-latest)` job `161751985047`，8m14s，已生成 workflow artifact `windows-build`，ID `18052902874`、277256402 bytes；`release` job `161756688283`，0m09s；产物目前仅保留在 Actions artifact 中，未出现在 GitHub Release 的 6 个附件列表中）。
