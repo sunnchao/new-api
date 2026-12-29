@@ -40,6 +40,11 @@ func SetWebRouter(router *gin.Engine, assets WebAssets, pluginDispatcher gin.Han
 				controller.RelayNotFound(c)
 				return
 			}
+			if c.Request.URL.Path == "/sso/sub2api/consent" || strings.HasPrefix(c.Query("redirect"), "/sso/sub2api/consent?") {
+				c.Header("Content-Security-Policy", "frame-ancestors 'none'")
+				c.Header("X-Frame-Options", "DENY")
+				c.Header("Referrer-Policy", "no-referrer")
+			}
 			c.Header("Cache-Control", "no-store")
 			c.Data(http.StatusOK, "text/html; charset=utf-8", assets.IndexPage)
 		},

@@ -55,6 +55,11 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.GET("/verification", middleware.DisableCache(), middleware.EmailVerificationRateLimit(), middleware.TurnstileCheck(), controller.SendEmailVerification)
 		apiRouter.GET("/reset_password", middleware.DisableCache(), middleware.CriticalRateLimit(), middleware.EmailVerificationRateLimit(), middleware.TurnstileCheck(), controller.SendPasswordResetEmail)
 		apiRouter.POST("/user/reset", middleware.DisableCache(), middleware.CriticalRateLimit(), anonymousRequestBodyLimit, controller.ResetPassword)
+		router.GET("/sso/sub2api/authorize", middleware.DisableCache(), middleware.CriticalRateLimit(), controller.AuthorizeSub2API)
+		apiRouter.GET("/sso/sub2api/consent", middleware.DisableCache(), middleware.UserAuth(), controller.GetSub2APIConsent)
+		apiRouter.POST("/sso/sub2api/consent", middleware.DisableCache(), middleware.UserAuth(), anonymousRequestBodyLimit, controller.DecideSub2APIConsent)
+		apiRouter.POST("/sso/sub2api/exchange", middleware.DisableCache(), middleware.CriticalRateLimit(), anonymousRequestBodyLimit, controller.ExchangeSub2API)
+
 		// OAuth routes - specific routes must come before :provider wildcard
 		apiRouter.POST("/oauth/state", middleware.CriticalRateLimit(), middleware.DisableCache(), middleware.TryUserAuth(), anonymousRequestBodyLimit, controller.GenerateOAuthCode)
 		apiRouter.POST("/oauth/email/bind/start", middleware.UserAuth(), middleware.CriticalRateLimit(), middleware.UserCriticalRateLimit("account-security"), middleware.EmailVerificationRateLimit(), middleware.DisableCache(), controller.EmailBindStart)

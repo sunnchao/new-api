@@ -20,6 +20,7 @@ import i18n from 'i18next'
 import LanguageDetector from 'i18next-browser-languagedetector'
 import { initReactI18next } from 'react-i18next'
 
+import { sub2APII18nResources } from '../features/auth/sub2api/i18n'
 import { chatI18nResources } from '../features/chat/i18n'
 import { docsI18nResources } from '../features/docs/i18n'
 import { homeI18nResources } from '../features/home/i18n'
@@ -56,6 +57,7 @@ function mergeFeatureTranslations(
 export const resources = {
   en: mergeFeatureTranslations(
     en,
+    sub2APII18nResources.en,
     pricingI18nResources.en,
     subscriptionsI18nResources.en,
     usageLogsI18nResources.en,
@@ -67,6 +69,7 @@ export const resources = {
   ),
   zhCN: mergeFeatureTranslations(
     zhCN,
+    sub2APII18nResources.zhCN,
     pricingI18nResources.zhCN,
     subscriptionsI18nResources.zhCN,
     usageLogsI18nResources.zhCN,
@@ -78,6 +81,7 @@ export const resources = {
   ),
   fr: mergeFeatureTranslations(
     fr,
+    sub2APII18nResources.fr,
     pricingI18nResources.fr,
     subscriptionsI18nResources.fr,
     usageLogsI18nResources.fr,
@@ -88,6 +92,7 @@ export const resources = {
   ),
   ru: mergeFeatureTranslations(
     ru,
+    sub2APII18nResources.ru,
     pricingI18nResources.ru,
     subscriptionsI18nResources.ru,
     usageLogsI18nResources.ru,
@@ -98,6 +103,7 @@ export const resources = {
   ),
   ja: mergeFeatureTranslations(
     ja,
+    sub2APII18nResources.ja,
     pricingI18nResources.ja,
     subscriptionsI18nResources.ja,
     usageLogsI18nResources.ja,
@@ -108,6 +114,7 @@ export const resources = {
   ),
   vi: mergeFeatureTranslations(
     vi,
+    sub2APII18nResources.vi,
     pricingI18nResources.vi,
     subscriptionsI18nResources.vi,
     usageLogsI18nResources.vi,
@@ -118,6 +125,7 @@ export const resources = {
   ),
   zhTW: mergeFeatureTranslations(
     zhTW,
+    sub2APII18nResources.zhTW,
     pricingI18nResources.zhTW,
     subscriptionsI18nResources.zhTW,
     usageLogsI18nResources.zhTW,

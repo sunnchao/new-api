@@ -23,6 +23,7 @@ var reservedRouteNamespaces = []string{
 	"/sign-up",
 	"/forgot-password",
 	"/oauth",
+	"/sso",
 	"/otp",
 	"/register",
 	"/reset",

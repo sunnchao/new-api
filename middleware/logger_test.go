@@ -35,6 +35,10 @@ func TestSetUpLoggerMasksQueryCredentials(t *testing.T) {
 		{"/api/verification?turnstile=private-code", "/api/verification?turnstile=%2A%2A%2Amasked%2A%2A%2A"},
 		{"/v1/models", "/v1/models"},
 		{"/%61pi/oauth/test?code=secret&state=secret", "/api/oauth/test"},
+		{"/sso/sub2api/authorize?state=private&code_challenge=private", "/sso/sub2api/authorize"},
+		{"/api/sso/sub2api/exchange?client_secret=private&code=private&code_verifier=private", "/api/sso/sub2api/exchange"},
+		{"/sign-in?redirect=%2Fsso%2Fsub2api%2Fconsent%3Frequest%3Dprivate", "/sign-in"},
+		{"/api/user/login/verify?code=private", "/api/user/login/verify"},
 	} {
 		t.Run(tc.target, func(t *testing.T) {
 			var output bytes.Buffer

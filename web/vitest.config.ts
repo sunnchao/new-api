@@ -27,6 +27,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 // window cannot be replaced and crypto.subtle is unavailable.
 const forkTests = [
   'src/features/errors/__tests__/general-error.test.tsx',
+  'src/features/auth/sub2api/__tests__/consent.test.tsx',
   'src/features/task-plugins/__tests__/plugin-icon-file.test.ts',
 ]
 
