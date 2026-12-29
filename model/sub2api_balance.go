@@ -296,6 +296,24 @@ func ExecuteSub2APIBalanceMigration(input Sub2APIBalanceMigrationInput) (*Sub2AP
 			return ErrSub2APIUserAuthInvalid
 		}
 
+		// Re-check idempotency with a locking current read after acquiring the
+		// user row lock so concurrent identical retries of a full-balance
+		// migration return idempotent_replay instead of insufficient_balance
+		// under MySQL REPEATABLE READ or PostgreSQL READ COMMITTED.
+		var existingAfterLock Sub2APIBalanceMigration
+		recheckErr := lockForUpdate(tx).Where("app_id = ? AND idempotency_key = ?", input.App.Id, idemKey).First(&existingAfterLock).Error
+		if recheckErr == nil {
+			res, err := verifyExistingMigration(&existingAfterLock, input.Grant.UserID, fingerprint)
+			if err != nil {
+				return err
+			}
+			result = res
+			return nil
+		}
+		if !errors.Is(recheckErr, gorm.ErrRecordNotFound) {
+			return recheckErr
+		}
+
 		available := effectiveAvailableQuota(int64(user.Quota), user.Id)
 		if available < input.AmountQuota {
 			insufficientAvailable = available
@@ -385,6 +403,11 @@ func ExecuteSub2APIBalanceMigration(input Sub2APIBalanceMigrationInput) (*Sub2AP
 	if !result.IdempotentReplay {
 		if err := cacheDecrUserQuota(result.Migration.UserID, result.Migration.AmountQuota); err != nil {
 			common.SysError(common.LogText("failed to decrease user quota cache after Sub2API balance migration: %s", err.Error()))
+			if !common.BatchUpdateEnabled {
+				if invErr := invalidateUserCache(result.Migration.UserID); invErr != nil {
+					common.SysError(common.LogText("failed to invalidate user quota cache after Sub2API balance migration: %s", invErr.Error()))
+				}
+			}
 		}
 		recordSub2APIMigrationLog(result.Migration, input.RequestID)
 	}

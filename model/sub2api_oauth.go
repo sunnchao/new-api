@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/go-redis/redis/v8"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -25,10 +26,11 @@ import (
 const (
 	AuthFlowPurposeSub2APIPairing = "sub2api_pairing"
 
-	sub2APISecretWrapSlot = "sub2api_oauth_secret"
-	sub2APISecretEnvTag   = "v1:env:"
-	sub2APISecretDBTag    = "v1:db:"
-	sub2APIPairingMaxFail = 5
+	sub2APISecretWrapSlot   = "sub2api_oauth_secret"
+	sub2APISecretEnvTag     = "v1:env:"
+	sub2APISecretDBTag      = "v1:db:"
+	sub2APIPairingMaxFail   = 5
+	sub2APIOAuthRedisRevKey = "sub2api:oauth:config_rev"
 
 	Sub2APIGrantStatusActive  = "active"
 	Sub2APIGrantStatusRevoked = "revoked"
@@ -309,11 +311,13 @@ type Sub2APIGrantView struct {
 }
 
 var (
-	sub2APICacheMu          sync.RWMutex
-	sub2APICachedIssuer     string
-	sub2APICachedConfigured bool
-	sub2APICachedApps       []*Sub2APIOAuthApp
-	sub2APICacheDB          *gorm.DB
+	sub2APICacheMu             sync.RWMutex
+	sub2APICachedIssuer        string
+	sub2APICachedConfigured    bool
+	sub2APICachedApps          []*Sub2APIOAuthApp
+	sub2APICacheDB             *gorm.DB
+	sub2APICachedRedisRev      string
+	sub2APICachedRedisRevValid bool
 
 	sqliteSub2APIPairingMu sync.Mutex
 )
@@ -475,11 +479,33 @@ func cloneSub2APIApp(app *Sub2APIOAuthApp) *Sub2APIOAuthApp {
 	return &copied
 }
 
+func bumpSub2APIOAuthRedisRev() {
+	if !common.RedisEnabled || common.RDB == nil {
+		return
+	}
+	if err := common.RedisSet(sub2APIOAuthRedisRevKey, common.GetUUID(), 0); err != nil {
+		common.SysError(common.LogText("failed to bump Sub2API OAuth Redis revision: %s", err.Error()))
+	}
+}
+
 // ReloadSub2APIOAuthCache loads persisted issuer/configured flags and apps into
 // process memory. Called on startup, on every local mutation, and on SyncTopic.
 func ReloadSub2APIOAuthCache() error {
 	if DB == nil {
 		return nil
+	}
+	redisRev := ""
+	redisRevValid := true
+	if common.RedisEnabled && common.RDB != nil {
+		val, err := common.RedisGet(sub2APIOAuthRedisRevKey)
+		switch {
+		case err == nil:
+			redisRev = val
+		case errors.Is(err, redis.Nil):
+			redisRev = ""
+		default:
+			redisRevValid = false
+		}
 	}
 	if !DB.Migrator().HasTable(&Sub2APIOAuthApp{}) {
 		sub2APICacheMu.Lock()
@@ -487,6 +513,8 @@ func ReloadSub2APIOAuthCache() error {
 		sub2APICachedConfigured = false
 		sub2APICachedApps = nil
 		sub2APICacheDB = DB
+		sub2APICachedRedisRev = redisRev
+		sub2APICachedRedisRevValid = redisRevValid
 		sub2APICacheMu.Unlock()
 		return nil
 	}
@@ -515,6 +543,8 @@ func ReloadSub2APIOAuthCache() error {
 	sub2APICachedConfigured = configured
 	sub2APICachedApps = apps
 	sub2APICacheDB = DB
+	sub2APICachedRedisRev = redisRev
+	sub2APICachedRedisRevValid = redisRevValid
 	sub2APICacheMu.Unlock()
 	return nil
 }
@@ -525,11 +555,23 @@ func ensureSub2APIOAuthCacheLoaded() error {
 	}
 	sub2APICacheMu.RLock()
 	ready := sub2APICacheDB == DB
+	cachedRev := sub2APICachedRedisRev
+	cachedRevValid := sub2APICachedRedisRevValid
 	sub2APICacheMu.RUnlock()
-	if ready {
-		return nil
+	if !ready {
+		return ReloadSub2APIOAuthCache()
 	}
-	return ReloadSub2APIOAuthCache()
+	if common.RedisEnabled && common.RDB != nil {
+		currentRev, err := common.RedisGet(sub2APIOAuthRedisRevKey)
+		if errors.Is(err, redis.Nil) {
+			currentRev = ""
+			err = nil
+		}
+		if err != nil || !cachedRevValid || currentRev != cachedRev {
+			return ReloadSub2APIOAuthCache()
+		}
+	}
+	return nil
 }
 
 // GetSub2APIOAuthRuntime resolves DB config first. Once configured is true or
@@ -663,13 +705,14 @@ func SaveSub2APIOAuthSettings(rawIssuer string) (string, error) {
 			return "", ErrSub2APIAppInvalid
 		}
 	}
-	var prevIssuer string
-	if err := ensureSub2APIOAuthCacheLoaded(); err == nil {
-		sub2APICacheMu.RLock()
-		prevIssuer = sub2APICachedIssuer
-		sub2APICacheMu.RUnlock()
-	}
 	err := DB.Transaction(func(tx *gorm.DB) error {
+		prevIssuer := ""
+		var prevOpt Option
+		if qErr := tx.Where(map[string]any{"key": common.OptionSub2APIOAuthIssuer}).First(&prevOpt).Error; qErr == nil {
+			prevIssuer = common.NormalizeSub2APIOrigin(prevOpt.Value)
+		} else if !errors.Is(qErr, gorm.ErrRecordNotFound) {
+			return qErr
+		}
 		if err := upsertOptionTx(tx, common.OptionSub2APIOAuthIssuer, issuer); err != nil {
 			return err
 		}
@@ -699,6 +742,7 @@ func SaveSub2APIOAuthSettings(rawIssuer string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	bumpSub2APIOAuthRedisRev()
 	if err := ReloadSub2APIOAuthCache(); err != nil {
 		return "", err
 	}
@@ -868,6 +912,7 @@ func CreateSub2APIOAuthApp(input Sub2APIOAuthAppInput) (*Sub2APIOAuthApp, string
 	if err != nil {
 		return nil, "", err
 	}
+	bumpSub2APIOAuthRedisRev()
 	if err := ReloadSub2APIOAuthCache(); err != nil {
 		return nil, "", err
 	}
@@ -918,6 +963,7 @@ func UpdateSub2APIOAuthApp(id int, input Sub2APIOAuthAppInput) (*Sub2APIOAuthApp
 	if err != nil {
 		return nil, false, err
 	}
+	bumpSub2APIOAuthRedisRev()
 	if err := ReloadSub2APIOAuthCache(); err != nil {
 		return nil, false, err
 	}
@@ -946,6 +992,7 @@ func SetSub2APIOAuthAppEnabled(id int, enabled bool) (*Sub2APIOAuthApp, error) {
 	if err != nil {
 		return nil, err
 	}
+	bumpSub2APIOAuthRedisRev()
 	if err := ReloadSub2APIOAuthCache(); err != nil {
 		return nil, err
 	}
@@ -996,6 +1043,7 @@ func ResetSub2APIOAuthAppSecret(id int, importedSecret string, actorID int) (*Su
 	if err != nil {
 		return nil, "", err
 	}
+	bumpSub2APIOAuthRedisRev()
 	if err := ReloadSub2APIOAuthCache(); err != nil {
 		return nil, "", err
 	}
@@ -1025,6 +1073,7 @@ func DeleteSub2APIOAuthApp(id, actorID int) (*Sub2APIOAuthApp, error) {
 	if err != nil {
 		return nil, err
 	}
+	bumpSub2APIOAuthRedisRev()
 	if err := ReloadSub2APIOAuthCache(); err != nil {
 		return nil, err
 	}

@@ -766,6 +766,50 @@ func TestSub2APIBalanceValidationConcurrencyTimeoutAndLedgerConsistency(t *testi
 	require.NoError(t, model.DB.Model(&model.Sub2APIBalanceMigration{}).Count(&migCount).Error)
 	assert.Equal(t, int64(2), migCount)
 
+	// 100%-balance concurrent identical-key retry: strictly 1 fresh + 7 replays,
+	// zero spurious 422 insufficient_balance under MySQL REPEATABLE READ / PG READ COMMITTED.
+	fullDrainBody, _ := common.Marshal(map[string]any{
+		"idempotency_key":         "s2a_mig_full_drain_001",
+		"expected_sub":            strconv.Itoa(f.user.Id),
+		"amount_quota":            2_000_000,
+		"expected_quota_per_unit": 500000,
+		"expected_amount_usd":     "4.000000",
+		"user_confirmed":          true,
+		"confirmation_scope":      "balance:migrate",
+		"confirmed_at":            time.Now().Unix(),
+		"target_account_id":       "sub_target_drain",
+	})
+	drainRecs := make([]*httptest.ResponseRecorder, 8)
+	gate3 := make(chan struct{})
+	for i := range drainRecs {
+		wg.Go(func() {
+			<-gate3
+			drainRecs[i] = f.doJSON(http.MethodPost, "/api/sso/sub2api/balance/migrate", string(fullDrainBody), "", clientHeaders(app.ClientID, secret, token))
+		})
+	}
+	close(gate3)
+	wg.Wait()
+	drainFresh, drainReplay := 0, 0
+	for _, r := range drainRecs {
+		require.Equal(t, http.StatusOK, r.Code, r.Body.String())
+		if strings.Contains(r.Body.String(), `"idempotent_replay":true`) {
+			drainReplay++
+		} else {
+			drainFresh++
+		}
+	}
+	assert.Equal(t, 1, drainFresh)
+	assert.Equal(t, 7, drainReplay)
+
+	require.NoError(t, model.DB.First(&storedUser, f.user.Id).Error)
+	assert.Equal(t, 0, storedUser.Quota)
+	require.NoError(t, model.DB.Model(&model.Sub2APIBalanceMigration{}).Count(&migCount).Error)
+	assert.Equal(t, int64(3), migCount)
+	var totalDeducted int64
+	require.NoError(t, model.DB.Model(&model.Sub2APIBalanceMigration{}).Select("COALESCE(SUM(amount_quota), 0)").Scan(&totalDeducted).Error)
+	assert.Equal(t, int64(10_000_000), totalDeducted)
+	assert.Equal(t, int64(10_000_000)-totalDeducted, int64(storedUser.Quota))
+
 	var logs []model.Log
 	require.NoError(t, model.LOG_DB.Find(&logs).Error)
 	for _, entry := range logs {
@@ -803,7 +847,7 @@ func TestSub2APIBalanceValidationConcurrencyTimeoutAndLedgerConsistency(t *testi
 	// Re-running AutoMigrate is idempotent and preserves ledger rows.
 	require.NoError(t, model.DB.AutoMigrate(&model.Sub2APIOAuthApp{}, &model.Sub2APIOAuthGrant{}, &model.Sub2APIBalanceMigration{}))
 	require.NoError(t, model.DB.Model(&model.Sub2APIBalanceMigration{}).Count(&migCount).Error)
-	assert.Equal(t, int64(2), migCount)
+	assert.Equal(t, int64(3), migCount)
 }
 
 func TestSub2APILogoResolutionSafety(t *testing.T) {
