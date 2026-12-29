@@ -56,9 +56,18 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.GET("/reset_password", middleware.DisableCache(), middleware.CriticalRateLimit(), middleware.EmailVerificationRateLimit(), middleware.TurnstileCheck(), controller.SendPasswordResetEmail)
 		apiRouter.POST("/user/reset", middleware.DisableCache(), middleware.CriticalRateLimit(), anonymousRequestBodyLimit, controller.ResetPassword)
 		router.GET("/sso/sub2api/authorize", middleware.DisableCache(), middleware.CriticalRateLimit(), controller.AuthorizeSub2API)
+		apiRouter.GET("/sso/sub2api/metadata", middleware.DisableCache(), controller.GetSub2APIMetadata)
 		apiRouter.GET("/sso/sub2api/consent", middleware.DisableCache(), middleware.UserAuth(), controller.GetSub2APIConsent)
 		apiRouter.POST("/sso/sub2api/consent", middleware.DisableCache(), middleware.UserAuth(), anonymousRequestBodyLimit, controller.DecideSub2APIConsent)
 		apiRouter.POST("/sso/sub2api/exchange", middleware.DisableCache(), middleware.CriticalRateLimit(), anonymousRequestBodyLimit, controller.ExchangeSub2API)
+		apiRouter.POST("/sso/sub2api/pairing/exchange", middleware.DisableCache(), middleware.Sub2APIPairingRateLimit(), anonymousRequestBodyLimit, controller.ExchangeSub2APIPairing)
+		apiRouter.POST("/sso/sub2api/connection/test", middleware.DisableCache(), middleware.Sub2APIConnectionTestRateLimit(), anonymousRequestBodyLimit, controller.TestSub2APIConnection)
+		apiRouter.POST("/sso/sub2api/grants/introspect", middleware.DisableCache(), middleware.Sub2APIBalanceRateLimit(), anonymousRequestBodyLimit, controller.IntrospectSub2APIGrant)
+		apiRouter.POST("/sso/sub2api/grants/revoke", middleware.DisableCache(), middleware.Sub2APIBalanceRateLimit(), anonymousRequestBodyLimit, controller.RevokeSub2APIGrant)
+		apiRouter.GET("/sso/sub2api/balance", middleware.DisableCache(), middleware.Sub2APIBalanceRateLimit(), controller.GetSub2APIBalance)
+		apiRouter.POST("/sso/sub2api/balance/migrate", middleware.DisableCache(), middleware.Sub2APIBalanceRateLimit(), anonymousRequestBodyLimit, controller.MigrateSub2APIBalance)
+		apiRouter.GET("/sso/sub2api/balance/migrations/by-id/:migration_id", middleware.DisableCache(), middleware.Sub2APIBalanceRateLimit(), controller.GetSub2APIBalanceMigrationByID)
+		apiRouter.GET("/sso/sub2api/balance/migrations/:idempotency_key", middleware.DisableCache(), middleware.Sub2APIBalanceRateLimit(), controller.GetSub2APIBalanceMigrationByKey)
 
 		// OAuth routes - specific routes must come before :provider wildcard
 		apiRouter.POST("/oauth/state", middleware.CriticalRateLimit(), middleware.DisableCache(), middleware.TryUserAuth(), anonymousRequestBodyLimit, controller.GenerateOAuthCode)
@@ -169,6 +178,10 @@ func SetApiRouter(router *gin.Engine) {
 				// Custom OAuth bindings
 				selfRoute.GET("/oauth/bindings", controller.GetUserOAuthBindings)
 				registerDashboardWrite(selfRoute, http.MethodDelete, "/oauth/bindings/:provider_id", "/oauth/bindings/:provider_id/unbind", controller.UnbindCustomOAuth)
+
+				// Sub2API OAuth user grants
+				selfRoute.GET("/oauth/sub2api/grants", middleware.DisableCache(), controller.GetSelfSub2APIOAuthGrants)
+				registerDashboardWrite(selfRoute, http.MethodDelete, "/oauth/sub2api/grants/:id", "/oauth/sub2api/grants/:id/revoke", middleware.DisableCache(), controller.RevokeSelfSub2APIOAuthGrant)
 			}
 
 			adminRoute := userRoute.Group("/")
@@ -316,6 +329,25 @@ func SetApiRouter(router *gin.Engine) {
 			customOAuthRoute.POST("/", controller.CreateCustomOAuthProvider)
 			customOAuthRoute.PUT("/:id", controller.UpdateCustomOAuthProvider)
 			registerDashboardWrite(customOAuthRoute, http.MethodDelete, "/:id", "/:id/delete", controller.DeleteCustomOAuthProvider)
+		}
+
+		// Sub2API OAuth application management (root only)
+		sub2APIOAuthRoute := apiRouter.Group("/sub2api-oauth")
+		sub2APIOAuthRoute.Use(middleware.DisableCache(), middleware.RootAuth())
+		{
+			sub2APIOAuthRoute.GET("/settings", controller.AdminGetSub2APIOAuthSettings)
+			sub2APIOAuthRoute.PUT("/settings", controller.AdminUpdateSub2APIOAuthSettings)
+			sub2APIOAuthRoute.GET("/apps", controller.AdminListSub2APIOAuthApps)
+			sub2APIOAuthRoute.POST("/apps", controller.AdminCreateSub2APIOAuthApp)
+			sub2APIOAuthRoute.PUT("/apps/:id", controller.AdminUpdateSub2APIOAuthApp)
+			sub2APIOAuthRoute.POST("/apps/:id/status", controller.AdminToggleSub2APIOAuthAppStatus)
+			sub2APIOAuthRoute.POST("/apps/:id/reset-secret", controller.AdminResetSub2APIOAuthAppSecret)
+			registerDashboardWrite(sub2APIOAuthRoute, http.MethodDelete, "/apps/:id", "/apps/:id/delete", controller.AdminDeleteSub2APIOAuthApp)
+			sub2APIOAuthRoute.POST("/apps/:id/pairing-code", controller.AdminCreateSub2APIPairingCode)
+			sub2APIOAuthRoute.GET("/apps/:id/grants", controller.AdminListSub2APIOAuthAppGrants)
+			registerDashboardWrite(sub2APIOAuthRoute, http.MethodDelete, "/grants/:grant_id", "/grants/:grant_id/revoke", controller.AdminRevokeSub2APIOAuthGrant)
+			sub2APIOAuthRoute.POST("/apps/:id/grants/revoke-all", controller.AdminRevokeAllSub2APIOAuthAppGrants)
+			sub2APIOAuthRoute.GET("/migrations", controller.AdminListSub2APIBalanceMigrations)
 		}
 		performanceRoute := apiRouter.Group("/performance")
 		performanceRoute.Use(middleware.RootAuth())

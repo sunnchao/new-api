@@ -49,7 +49,16 @@ var accessTokenExemptRoutes = []string{
 	"POST /api/user/login",
 	"POST /api/user/login/2fa",
 	"POST /api/user/login/verify",
+	"GET /api/sso/sub2api/metadata",
 	"POST /api/sso/sub2api/exchange",
+	"POST /api/sso/sub2api/pairing/exchange",
+	"POST /api/sso/sub2api/connection/test",
+	"POST /api/sso/sub2api/grants/introspect",
+	"POST /api/sso/sub2api/grants/revoke",
+	"GET /api/sso/sub2api/balance",
+	"POST /api/sso/sub2api/balance/migrate",
+	"GET /api/sso/sub2api/balance/migrations/by-id/:migration_id",
+	"GET /api/sso/sub2api/balance/migrations/:idempotency_key",
 	"POST /api/user/login/passkey/begin",
 	"POST /api/user/login/passkey/finish",
 	"POST /api/user/passkey/login/begin",
@@ -252,7 +261,7 @@ func TestDashboardPOSTAliases(t *testing.T) {
 	}
 	samplePath := strings.NewReplacer(
 		":id", "42", ":provider_id", "7", ":sid", "session", ":binding_type", "email",
-		":node_name", "node-a", ":key", "example", ":version", "1.0.0",
+		":node_name", "node-a", ":key", "example", ":version", "1.0.0", ":grant_id", "grt_test",
 	)
 	for _, tc := range []struct{ original, postPath string }{
 		{"DELETE /api/user/sessions/:sid", "/api/user/sessions/:sid/revoke"},
@@ -262,6 +271,7 @@ func TestDashboardPOSTAliases(t *testing.T) {
 		{"DELETE /api/user/access_tokens/legacy", "/api/user/access_tokens/legacy/revoke"},
 		{"DELETE /api/user/passkey", "/api/user/passkey/remove"},
 		{"DELETE /api/user/oauth/bindings/:provider_id", "/api/user/oauth/bindings/:provider_id/unbind"},
+		{"DELETE /api/user/oauth/sub2api/grants/:id", "/api/user/oauth/sub2api/grants/:id/revoke"},
 		{"DELETE /api/user/:id/oauth/bindings/:provider_id", "/api/user/:id/oauth/bindings/:provider_id/unbind"},
 		{"DELETE /api/user/:id/bindings/:binding_type", "/api/user/:id/bindings/:binding_type/clear"},
 		{"DELETE /api/user/:id", "/api/user/:id/delete"},
@@ -273,6 +283,8 @@ func TestDashboardPOSTAliases(t *testing.T) {
 		{"PATCH /api/option/model_pricing", "/api/option/model_pricing"},
 		{"DELETE /api/option/channel_affinity_cache", "/api/option/channel_affinity_cache/clear"},
 		{"DELETE /api/custom-oauth-provider/:id", "/api/custom-oauth-provider/:id/delete"},
+		{"DELETE /api/sub2api-oauth/apps/:id", "/api/sub2api-oauth/apps/:id/delete"},
+		{"DELETE /api/sub2api-oauth/grants/:grant_id", "/api/sub2api-oauth/grants/:grant_id/revoke"},
 		{"DELETE /api/performance/disk_cache", "/api/performance/disk_cache/clear"},
 		{"DELETE /api/performance/logs", "/api/performance/logs/clear"},
 		{"DELETE /api/plugin/task/:key/versions/:version", "/api/plugin/task/:key/versions/:version/delete"},

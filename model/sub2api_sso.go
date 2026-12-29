@@ -16,40 +16,74 @@ const (
 // Sub2APIAuthorization is captured before login. Only the approved code
 // carries the issuing session's security versions, never a login credential.
 type Sub2APIAuthorization struct {
-	Issuer          string `json:"iss"`
-	ClientID        string `json:"client_id"`
-	RedirectURI     string `json:"redirect_uri"`
-	Challenge       string `json:"code_challenge"`
-	Method          string `json:"code_challenge_method"`
-	State           string `json:"state,omitempty"`
-	UserAuthVersion int64  `json:"auth_version,omitempty"`
-	SessionVersion  int64  `json:"session_version,omitempty"`
+	Issuer          string   `json:"iss"`
+	ClientID        string   `json:"client_id"`
+	RedirectURI     string   `json:"redirect_uri"`
+	Challenge       string   `json:"code_challenge"`
+	Method          string   `json:"code_challenge_method"`
+	State           string   `json:"state,omitempty"`
+	UserAuthVersion int64    `json:"auth_version,omitempty"`
+	SessionVersion  int64    `json:"session_version,omitempty"`
+	AppID           int      `json:"app_id,omitempty"`
+	AppName         string   `json:"app_name,omitempty"`
+	TargetOrigin    string   `json:"target_origin,omitempty"`
+	ConfigVersion   int64    `json:"config_version,omitempty"`
+	SecretVersion   int64    `json:"secret_version,omitempty"`
+	Scopes          []string `json:"scopes,omitempty"`
+	Intent          string   `json:"intent,omitempty"`
+	Category        string   `json:"category,omitempty"`
+	LegacyMode      bool     `json:"legacy_mode,omitempty"`
 }
 
-func (authorization *Sub2APIAuthorization) matches(flow *AuthFlow, config *common.Sub2APISSOConfig) bool {
-	return common.UnmarshalJsonStr(flow.Payload, authorization) == nil &&
-		authorization.Issuer == config.Issuer && authorization.ClientID == config.ClientID &&
-		authorization.RedirectURI == config.RedirectURI && authorization.Method == "S256"
+// Sub2APIExchangeResult holds the user and optional v2 revocable grant issued
+// when exchanging an authorization code.
+type Sub2APIExchangeResult struct {
+	User          User
+	Authorization Sub2APIAuthorization
+	Grant         *Sub2APIOAuthGrant
+	AccessToken   string
 }
 
-func CheckSub2APIConsent(requestID string, config *common.Sub2APISSOConfig) error {
+func (authorization *Sub2APIAuthorization) matchesClient(flow *AuthFlow, client *Sub2APIOAuthResolvedClient) bool {
+	if client == nil || !client.Enabled {
+		return false
+	}
+	if common.UnmarshalJsonStr(flow.Payload, authorization) != nil {
+		return false
+	}
+	if authorization.Issuer != client.Issuer || authorization.ClientID != client.ClientID ||
+		authorization.RedirectURI != client.RedirectURI || authorization.Method != "S256" {
+		return false
+	}
+	if !client.IsLegacyEnv {
+		if authorization.AppID != client.AppID() || authorization.ConfigVersion != client.ConfigVersion ||
+			authorization.SecretVersion != client.SecretVersion || authorization.TargetOrigin != client.TargetOrigin {
+			return false
+		}
+	} else if authorization.AppID != 0 {
+		return false
+	}
+	return true
+}
+
+func CheckSub2APIConsent(requestID string, client *Sub2APIOAuthResolvedClient) (*Sub2APIAuthorization, error) {
 	flow, err := GetAuthFlow(requestID, AuthFlowMatch{Purpose: AuthFlowPurposeSub2APIConsent})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var authorization Sub2APIAuthorization
-	if !authorization.matches(flow, config) || authorization.State == "" {
-		return ErrAuthFlowInvalid
+	if !authorization.matchesClient(flow, client) || authorization.State == "" {
+		return nil, ErrAuthFlowInvalid
 	}
-	return nil
+	return &authorization, nil
 }
 
 // DecideSub2APIConsent commits the decision and any resulting code together.
 // Approval and cancellation contend for the same single-use request.
-func DecideSub2APIConsent(requestID string, config *common.Sub2APISSOConfig, identity AuthSessionIdentity, approve bool) (state, code string, err error) {
+func DecideSub2APIConsent(requestID string, client *Sub2APIOAuthResolvedClient, identity AuthSessionIdentity, approve bool) (state, code string, err error) {
 	_, err = ConsumeAuthFlowWithAction(requestID, AuthFlowMatch{Purpose: AuthFlowPurposeSub2APIConsent}, func(tx *gorm.DB, flow *AuthFlow) error {
 		var authorization Sub2APIAuthorization
-		if !authorization.matches(flow, config) || authorization.State == "" {
+		if !authorization.matchesClient(flow, client) || authorization.State == "" {
 			return ErrAuthFlowInvalid
 		}
 		if err := ValidateAuthSessionWithTx(tx, identity); err != nil {
@@ -58,6 +92,13 @@ func DecideSub2APIConsent(requestID string, config *common.Sub2APISSOConfig, ide
 		state = authorization.State
 		if !approve {
 			return nil
+		}
+		if !authorization.LegacyMode && !client.IsLegacyEnv {
+			for _, scope := range authorization.Scopes {
+				if !client.HasScope(scope) {
+					return ErrSub2APIPermissionDenied
+				}
+			}
 		}
 		authorization.State = ""
 		authorization.UserAuthVersion = identity.UserAuthVersion
@@ -68,7 +109,7 @@ func DecideSub2APIConsent(requestID string, config *common.Sub2APISSOConfig, ide
 		}
 		code, _, err = createAuthFlowWithTx(tx, AuthFlowCreate{
 			Purpose: AuthFlowPurposeSub2APICode, UserId: identity.UserID, SessionId: identity.SessionID,
-			Payload: string(payload), ExpiresAt: time.Now().Add(time.Minute),
+			Payload: string(payload), ExpiresAt: time.Now().Add(common.Sub2APICodeTTL),
 		})
 		return err
 	})
@@ -78,11 +119,11 @@ func DecideSub2APIConsent(requestID string, config *common.Sub2APISSOConfig, ide
 	return state, code, nil
 }
 
-func ExchangeSub2APICode(code, challenge string, config *common.Sub2APISSOConfig) (int, string, error) {
-	var user User
+func ExchangeSub2APICode(code, challenge string, client *Sub2APIOAuthResolvedClient) (*Sub2APIExchangeResult, error) {
+	var result Sub2APIExchangeResult
 	_, err := ConsumeAuthFlowWithAction(code, AuthFlowMatch{Purpose: AuthFlowPurposeSub2APICode}, func(tx *gorm.DB, flow *AuthFlow) error {
 		var authorization Sub2APIAuthorization
-		if !authorization.matches(flow, config) || subtle.ConstantTimeCompare([]byte(authorization.Challenge), []byte(challenge)) != 1 {
+		if !authorization.matchesClient(flow, client) || subtle.ConstantTimeCompare([]byte(authorization.Challenge), []byte(challenge)) != 1 {
 			return ErrAuthFlowInvalid
 		}
 		// Recheck the live user and the issuing session under lock, even if
@@ -93,10 +134,54 @@ func ExchangeSub2APICode(code, challenge string, config *common.Sub2APISSOConfig
 		}); err != nil {
 			return err
 		}
-		return tx.Select("id", "username").First(&user, flow.UserId).Error
+		if err := tx.Select("id", "username", "display_name", "role", "status", "auth_version").First(&result.User, flow.UserId).Error; err != nil {
+			return err
+		}
+		result.Authorization = authorization
+		if authorization.LegacyMode || client.IsLegacyEnv {
+			// Legacy SSO never issues a balance grant and never revokes existing ones.
+			return nil
+		}
+		grant, rawToken, err := IssueSub2APIOAuthGrantWithTx(
+			tx, client.App, client.Issuer, &result.User,
+			authorization.Category, authorization.Intent, authorization.Scopes,
+		)
+		if err != nil {
+			return err
+		}
+		result.Grant = grant
+		result.AccessToken = rawToken
+		return nil
 	})
 	if err != nil {
-		return 0, "", err
+		return nil, err
 	}
-	return user.Id, user.Username, nil
+	return &result, nil
+}
+
+// GetSub2APIConsentFlow resolves the client referenced by a consent request ID
+// before inspecting client-specific state.
+func GetSub2APIConsentFlow(requestID string) (*Sub2APIAuthorization, *Sub2APIOAuthResolvedClient, error) {
+	flow, err := GetAuthFlow(requestID, AuthFlowMatch{Purpose: AuthFlowPurposeSub2APIConsent})
+	if err != nil {
+		return nil, nil, err
+	}
+	var authorization Sub2APIAuthorization
+	if err := common.UnmarshalJsonStr(flow.Payload, &authorization); err != nil || authorization.ClientID == "" {
+		return nil, nil, ErrAuthFlowInvalid
+	}
+	client, _, err := ResolveSub2APIClientByID(authorization.ClientID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if client == nil {
+		return nil, nil, ErrSub2APIAppNotFound
+	}
+	if !client.Enabled {
+		return nil, nil, ErrSub2APIAppDisabled
+	}
+	if !authorization.matchesClient(flow, client) || authorization.State == "" {
+		return nil, nil, ErrAuthFlowInvalid
+	}
+	return &authorization, client, nil
 }

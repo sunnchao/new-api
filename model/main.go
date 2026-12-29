@@ -390,6 +390,9 @@ func migrateDB() error {
 		&UserAccessToken{},
 		&Ticket{},
 		&TicketMessage{},
+		&Sub2APIOAuthApp{},
+		&Sub2APIOAuthGrant{},
+		&Sub2APIBalanceMigration{},
 	)
 	if err != nil {
 		return err

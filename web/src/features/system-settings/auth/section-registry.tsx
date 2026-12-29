@@ -23,6 +23,7 @@ import { BotProtectionSection } from './bot-protection-section'
 import { CustomOAuthSection } from './custom-oauth/custom-oauth-section'
 import { OAuthSection } from './oauth-section'
 import { PasskeySection } from './passkey-section'
+import { Sub2APIOAuthSection } from './sub2api-oauth/sub2api-oauth-section'
 
 const AUTH_SECTIONS = [
   {
@@ -121,6 +122,13 @@ const AUTH_SECTIONS = [
     titleKey: 'Custom OAuth',
     build: (settings: AuthSettings) => (
       <CustomOAuthSection serverAddress={settings.ServerAddress} />
+    ),
+  },
+  {
+    id: 'sub2api-oauth',
+    titleKey: 'Sub2API OAuth Apps',
+    build: (settings: AuthSettings) => (
+      <Sub2APIOAuthSection serverAddress={settings.ServerAddress} />
     ),
   },
 ] as const

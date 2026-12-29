@@ -288,3 +288,67 @@ func SearchRateLimit() func(c *gin.Context) {
 	}
 	return userRateLimitFactory(common.SearchRateLimitNum, common.SearchRateLimitDuration, "SR")
 }
+
+// Sub2APIRateLimit applies a JSON OAuth-compatible fixed-window rate limiter
+// keyed by client IP and mark.
+func Sub2APIRateLimit(mark string, maxRequestNum int, duration int64) func(c *gin.Context) {
+	inMemoryRateLimiter.Init(common.RateLimitKeyExpirationDuration)
+	return func(c *gin.Context) {
+		var (
+			allowed    bool
+			ttlSeconds int64
+			err        error
+		)
+		if common.RedisEnabled {
+			allowed, _, ttlSeconds, err = redisFixedWindowTake(
+				c.Request.Context(),
+				redisIPRateLimitKey(mark, c.ClientIP()),
+				maxRequestNum,
+				duration,
+			)
+			if err != nil {
+				if requestCanceledByClient(c, err) {
+					c.AbortWithStatus(statusClientClosedRequest)
+					return
+				}
+				logger.LogError(c.Request.Context(), common.LogText("rate limit check failed (mark=%s): %v", mark, err))
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "server_error", "error_description": "Rate limiter unavailable."})
+				c.Abort()
+				return
+			}
+		} else {
+			key := mark + ":" + c.ClientIP()
+			allowed = inMemoryRateLimiter.Request(key, maxRequestNum, duration)
+			ttlSeconds = duration
+		}
+		if !allowed {
+			if ttlSeconds > 0 {
+				c.Header("Retry-After", strconv.FormatInt(ttlSeconds, 10))
+			}
+			c.JSON(http.StatusTooManyRequests, gin.H{
+				"error":                "rate_limit_exceeded",
+				"error_description":    "Too many requests, please retry later.",
+				"reauthorize_required": false,
+			})
+			c.Abort()
+		}
+	}
+}
+
+// ResetSub2APIRateLimitForTest clears the in-memory limiter used by Sub2API endpoints.
+func ResetSub2APIRateLimitForTest() {
+	inMemoryRateLimiter = common.InMemoryRateLimiter{}
+	inMemoryRateLimiter.Init(common.RateLimitKeyExpirationDuration)
+}
+
+func Sub2APIPairingRateLimit() func(c *gin.Context) {
+	return Sub2APIRateLimit("S2APAIR", 10, 60)
+}
+
+func Sub2APIConnectionTestRateLimit() func(c *gin.Context) {
+	return Sub2APIRateLimit("S2ATEST", 30, 60)
+}
+
+func Sub2APIBalanceRateLimit() func(c *gin.Context) {
+	return Sub2APIRateLimit("S2ABAL", 60, 60)
+}
