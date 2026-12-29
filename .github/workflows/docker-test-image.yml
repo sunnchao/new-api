@@ -1,0 +1,245 @@
+name: Publish Test Docker Image (test-latest, native amd64+arm64)
+
+on:
+  push:
+    branches:
+      - test
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: docker-test-image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build_amd64:
+    name: Build & push by digest (amd64) [native]
+    if: github.repository == 'sunnchao/new-api' && github.ref == 'refs/heads/test'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      ghcr_digest: ${{ steps.verify.outputs.ghcr_digest }}
+      dockerhub_digest: ${{ steps.verify.outputs.dockerhub_digest }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set build metadata
+        id: build_meta
+        run: echo "created=$(date -u +"%Y-%m-%dT%H:%M:%SZ")" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & push single-arch by digest (GHCR)
+        id: build_ghcr
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          outputs: type=image,name=ghcr.io/sunnchao/new-api,push-by-digest=true,name-canonical=true,push=true
+          labels: |
+            org.opencontainers.image.title=new-api
+            org.opencontainers.image.description=Test multi-arch build from sunnchao/new-api test branch
+            org.opencontainers.image.url=https://github.com/sunnchao/new-api
+            org.opencontainers.image.source=https://github.com/sunnchao/new-api
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.ref.name=test-latest
+            org.opencontainers.image.created=${{ steps.build_meta.outputs.created }}
+          cache-from: |
+            type=gha,scope=test-amd64
+            type=gha
+          cache-to: type=gha,mode=max,scope=test-amd64
+          provenance: false
+          sbom: false
+
+      - name: Push single-arch by digest (Docker Hub)
+        id: build_dockerhub
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          outputs: type=image,name=${{ secrets.DOCKERHUB_USERNAME }}/new-api,push-by-digest=true,name-canonical=true,push=true
+          labels: |
+            org.opencontainers.image.title=new-api
+            org.opencontainers.image.description=Test multi-arch build from sunnchao/new-api test branch
+            org.opencontainers.image.url=https://github.com/sunnchao/new-api
+            org.opencontainers.image.source=https://github.com/sunnchao/new-api
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.ref.name=test-latest
+            org.opencontainers.image.created=${{ steps.build_meta.outputs.created }}
+          cache-from: |
+            type=gha,scope=test-amd64
+            type=gha
+          provenance: false
+          sbom: false
+
+      - name: Verify & export digests
+        id: verify
+        env:
+          GHCR_DIGEST: ${{ steps.build_ghcr.outputs.digest }}
+          DH_DIGEST: ${{ steps.build_dockerhub.outputs.digest }}
+        run: |
+          if [[ "$GHCR_DIGEST" != sha256:* ]] || [[ "$DH_DIGEST" != sha256:* ]]; then
+            echo "::error::Missing or invalid digest output"
+            exit 1
+          fi
+          echo "ghcr_digest=$GHCR_DIGEST" >> "$GITHUB_OUTPUT"
+          echo "dockerhub_digest=$DH_DIGEST" >> "$GITHUB_OUTPUT"
+
+  build_arm64:
+    name: Build & push by digest (arm64) [native]
+    if: github.repository == 'sunnchao/new-api' && github.ref == 'refs/heads/test'
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      ghcr_digest: ${{ steps.verify.outputs.ghcr_digest }}
+      dockerhub_digest: ${{ steps.verify.outputs.dockerhub_digest }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set build metadata
+        id: build_meta
+        run: echo "created=$(date -u +"%Y-%m-%dT%H:%M:%SZ")" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & push single-arch by digest (GHCR)
+        id: build_ghcr
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/arm64
+          outputs: type=image,name=ghcr.io/sunnchao/new-api,push-by-digest=true,name-canonical=true,push=true
+          labels: |
+            org.opencontainers.image.title=new-api
+            org.opencontainers.image.description=Test multi-arch build from sunnchao/new-api test branch
+            org.opencontainers.image.url=https://github.com/sunnchao/new-api
+            org.opencontainers.image.source=https://github.com/sunnchao/new-api
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.ref.name=test-latest
+            org.opencontainers.image.created=${{ steps.build_meta.outputs.created }}
+          cache-from: |
+            type=gha,scope=test-arm64
+            type=gha
+          cache-to: type=gha,mode=max,scope=test-arm64
+          provenance: false
+          sbom: false
+
+      - name: Push single-arch by digest (Docker Hub)
+        id: build_dockerhub
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/arm64
+          outputs: type=image,name=${{ secrets.DOCKERHUB_USERNAME }}/new-api,push-by-digest=true,name-canonical=true,push=true
+          labels: |
+            org.opencontainers.image.title=new-api
+            org.opencontainers.image.description=Test multi-arch build from sunnchao/new-api test branch
+            org.opencontainers.image.url=https://github.com/sunnchao/new-api
+            org.opencontainers.image.source=https://github.com/sunnchao/new-api
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.ref.name=test-latest
+            org.opencontainers.image.created=${{ steps.build_meta.outputs.created }}
+          cache-from: |
+            type=gha,scope=test-arm64
+            type=gha
+          provenance: false
+          sbom: false
+
+      - name: Verify & export digests
+        id: verify
+        env:
+          GHCR_DIGEST: ${{ steps.build_ghcr.outputs.digest }}
+          DH_DIGEST: ${{ steps.build_dockerhub.outputs.digest }}
+        run: |
+          if [[ "$GHCR_DIGEST" != sha256:* ]] || [[ "$DH_DIGEST" != sha256:* ]]; then
+            echo "::error::Missing or invalid digest output"
+            exit 1
+          fi
+          echo "ghcr_digest=$GHCR_DIGEST" >> "$GITHUB_OUTPUT"
+          echo "dockerhub_digest=$DH_DIGEST" >> "$GITHUB_OUTPUT"
+
+  create_manifests:
+    name: Create multi-arch test-latest manifests (GHCR & Docker Hub)
+    needs: [build_amd64, build_arm64]
+    if: github.repository == 'sunnchao/new-api' && github.ref == 'refs/heads/test'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create & push multi-arch manifest (GHCR - test-latest)
+        env:
+          GHCR_AMD64: ${{ needs.build_amd64.outputs.ghcr_digest }}
+          GHCR_ARM64: ${{ needs.build_arm64.outputs.ghcr_digest }}
+        run: |
+          docker buildx imagetools create \
+            -t ghcr.io/sunnchao/new-api:test-latest \
+            "ghcr.io/sunnchao/new-api@${GHCR_AMD64}" \
+            "ghcr.io/sunnchao/new-api@${GHCR_ARM64}"
+
+      - name: Create & push multi-arch manifest (Docker Hub - test-latest)
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DH_AMD64: ${{ needs.build_amd64.outputs.dockerhub_digest }}
+          DH_ARM64: ${{ needs.build_arm64.outputs.dockerhub_digest }}
+        run: |
+          docker buildx imagetools create \
+            -t "${DOCKERHUB_USERNAME}/new-api:test-latest" \
+            "${DOCKERHUB_USERNAME}/new-api@${DH_AMD64}" \
+            "${DOCKERHUB_USERNAME}/new-api@${DH_ARM64}"
