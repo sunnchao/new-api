@@ -1146,6 +1146,10 @@
 
 #### 发布与工作流
 
-- 版本：`v1.1.231`（在合并记录提交之后通过 `chore(release): bump version to v1.1.231` 更新 `VERSION`）
-- 标签：`v1.1.231`（轻量 tag，打在版本提交上）
-- 监测中，待工作流结束后补记各平台最终结果。
+- 版本：`v1.1.231`（在合并记录提交 `fde599cb9` 之后通过 `chore(release): bump version to v1.1.231` 更新 `VERSION`）
+- 标签：`v1.1.231`（轻量 tag，打在版本提交 `225b9b22301672d1cac6e8f00ac180af7aae23e3` 上）
+- 推送：`main_sunnchao` 分支与 `v1.1.231` tag（`225b9b223`）推送至 `origin`
+- 工作流监测（tag 触发；未补跑上一版本 `v1.1.230` 的旧 Release run `52723455915`）：
+  - `Release (Linux, macOS, Windows)` — run `52730556116`（https://github.com/sunnchao/new-api/actions/runs/52730556116）：部分成功（整体 `failure`）。`Linux Release`（job `163198727681`，4m00s，含 amd64 无 AVX 启动校验、arm64、checksums 与 `THIRD-PARTY-LICENSES.md`）与 `Windows Release`（job `163198727632`，4m49s）均一次性成功并已发布至 `v1.1.231` Release（https://github.com/sunnchao/new-api/releases/tag/v1.1.231，发布于 `2026-12-30T10:29:51Z`，含 `new-api-v1.1.231`、`new-api-arm64-v1.1.231`、`new-api-v1.1.231.exe`、`checksums-linux.txt`、`checksums-windows.txt` 与 `THIRD-PARTY-LICENSES.md`）；`macOS Release`（job `163198727369`）因 GitHub 托管 macOS arm64 runner 容量不足未分配到机器（`steps: 0`，于 `2026-12-30T10:41:00Z` 满 15m01s 后 `cancelled`，报错 `The job was not acquired by Runner of type hosted even after multiple attempts`，附注 `Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.`），待 GitHub runner 容量恢复后可执行 `gh run rerun 52730556116 -R sunnchao/new-api --failed` 补齐 macOS 产物。
+  - `Publish Docker image (Multi-arch)` — run `52730556114`（https://github.com/sunnchao/new-api/actions/runs/52730556114）：一次性全部成功（amd64 job `163198727249` 5m31s、arm64 job `163198727601` 6m34s 镜像构建推送与 Docker Hub / GHCR 多架构 manifest job `163202326586` 0m16s 均成功）。
+  - `Build Electron App` — run `52730556140`（https://github.com/sunnchao/new-api/actions/runs/52730556140）：整体 `success`（`build (windows-latest)` job `163198727537`，9m55s，已生成 workflow artifact `windows-build`，ID `18232696944`、277529528 bytes、`sha256:579d8732828422dbce0ebcf0ec1426db985a7149d5b52779f685bd81cc8a3748`；`release` job `163204114284`，0m08s；产物目前仅保留在 Actions artifact 中，未出现在 GitHub Release 的 6 个附件列表中）。
