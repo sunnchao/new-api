@@ -1064,3 +1064,88 @@
   - `Release (Linux, macOS, Windows)` — run `52723455915`（https://github.com/sunnchao/new-api/actions/runs/52723455915）：部分成功（整体 `failure`）。`Linux Release`（job `163174749385`，3m57s，含 amd64 无 AVX 启动校验、arm64、checksums 与 `THIRD-PARTY-LICENSES.md`）与 `Windows Release`（job `163174749506`，4m42s）均一次性成功并已发布至 `v1.1.230` Release（https://github.com/sunnchao/new-api/releases/tag/v1.1.230，含 `new-api-v1.1.230`、`new-api-arm64-v1.1.230`、`new-api-v1.1.230.exe`、`checksums-linux.txt`、`checksums-windows.txt` 与 `THIRD-PARTY-LICENSES.md`）；`macOS Release`（job `163174749043`）因 GitHub 托管 macOS arm64 runner 容量不足未分配到机器（`steps: 0`，于 `2026-12-30T09:56:50Z` 满 15m01s 后 `cancelled`，报错 `The job was not acquired by Runner of type hosted even after multiple attempts`，附注 `Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.`），待 GitHub runner 容量恢复后可执行 `gh run rerun 52723455915 -R sunnchao/new-api --failed` 补齐 macOS 产物。
   - `Publish Docker image (Multi-arch)` — run `52723455930`（https://github.com/sunnchao/new-api/actions/runs/52723455930）：一次性全部成功（arm64 job `163174749293` 4m20s、amd64 job `163174748813` 7m11s 镜像构建推送与 Docker Hub / GHCR 多架构 manifest job `163178677032` 0m16s 均成功）。
   - `Build Electron App` — run `52723455999`（https://github.com/sunnchao/new-api/actions/runs/52723455999）：整体 `success`（`build (windows-latest)` job `163174749194`，8m22s，已生成 workflow artifact `windows-build`，ID `18228134722`、277492460 bytes、`sha256:77c2ce1a5543a1d8cde6245e7afabefe7750e0a6d100e546f4fc68ff849412ef`；`release` job `163179283951`，0m07s；产物目前仅保留在 Actions artifact 中，未出现在 GitHub Release 的 6 个附件列表中）。
+
+### 2026-12-30 — 合并 upstream/main 到 main_sunnchao（版本 v1.1.231）
+
+#### 基本轨迹
+
+- 合并提交：`20f5e43a2` — `Merge upstream/main into main_sunnchao`
+- 合并前本地 HEAD：`47c022494`（`docs: record v1.1.230 workflow results in merge SOP`）
+- 上游 HEAD：`910718fc6`（`fix(web): show applicable prices and distinguish skipped channel tests`）
+- merge-base：`2bd23b463`
+- 上一次上游同步：`fb747a2a5`（将 `2bd23b463` 合入本地 `a44428e69`）
+- 合并前本地独有提交（自上次上游同步以来）：
+  - `17e811776` `docs: record v1.1.230 upstream merge in merge SOP`
+  - `076611ecb` `chore(release): bump version to v1.1.230`
+  - `47c022494` `docs: record v1.1.230 workflow results in merge SOP`
+- 上游新增提交：4 个，涉及 50 个文件，`+2797 / -778`
+- 合并提交相对本地第一父提交：50 个文件，`+2835 / -816`（含 `gofmt` 对齐 `setting/billing_setting/tiered_billing.go` 与 `oxfmt` 格式化）
+- 上游最新 Tag / Release：仍为 `v1.0.0-rc.53`（发布于 `2026-12-17T16:10:30Z`，无新 Tag / Release）
+
+#### 上游提交清单（`2bd23b463..910718fc6`）
+
+- `ee963670b` fix(billing): resolve task prices by serving channel for discovery, quotes and relay
+- `a1acc98e9` feat(pricing): edit active rates directly and preserve inherited model prices
+- `80c65a883` fix(plugins): resolve pricing and manual probes from model-specific routes
+- `910718fc6` fix(web): show applicable prices and distinguish skipped channel tests
+
+#### 冲突文件与解决方案
+
+| 文件 | 解决方案 |
+| --- | --- |
+| `web/src/features/system-settings/models/model-pricing-sheet.tsx` | 预览侧栏 `<aside>` 保留上游 `{!scoped && ( ... )}` 条件包裹，同时在内部完整保留本地 `CopyButton`（复制表达式）、`max-h-36 overflow-y-auto font-mono text-xs leading-5 break-all whitespace-pre-wrap` 与 `parsedRequestRuleSummary` 请求规则摘要块。 |
+| `web/src/features/system-settings/models/task-usage-pricing-editor.tsx` | 采用上游 `editorOptions`（移除多余 `{' '}`）与 `requestRules` 提取、紧凑模式 `Collapsible`（Advanced）与 `Remove saved price`；`ConfirmDialog` 保留本地 `rawConfig`（同步修正冲突块外的两处 `rawMatrix`）；`TaskGroupPricingEditor` 增加 `(!props.compact \|\| Boolean(props.billingExpr))` 门禁以避免未定价紧凑表单暴露零值分组覆写；`RequestSimulation` 保留本地 `generateTaskGroupPricingExpr`。 |
+
+- 其余 14 个重叠文件（含 `task-plugin-pricing-editor.tsx`、全部 7 个 `web/src/i18n/locales/*.json` 及全部 9 个重叠 Go 文件）均自动合并通过（0 个冲突）。
+
+#### 合并复核说明
+
+- 本次合并涉及计费、插件定价路由及前端 i18n/UI，已按强制门禁通读 `.agents/rules/billing.md`、`pkg/billingexpr/expr.md`、`pluginkit/v1.md`、`web/AGENTS.md` 以及 `.agents/skills/{i18n-translate,shadcn-ui,vercel-react-best-practices}/SKILL.md`。
+- 本次合并无新增或删除本地特性，复核全部 14 个自动合并重叠文件确认本地定制完整保留：
+  - `relay/relay_task.go` / `service/task_billing.go`：保留 `HandleGroupRatio` 前置、`ExpressionGroup: info.UsingGroup`、`BillingGroup: info.UsingGroup`、`taskSubscriptionBillingMode` 与两处 `billing_group` 日志字段，合入上游 `ResolveTaskPrice`、`TaskPriceSource`/`TaskPriceModel`、`price.Issue`、`TaskConsumptionOther` 与 `info.IsChannelTest` 守卫。
+  - `model/pricing.go` / `relay/helper/price.go` / `setting/billing_setting/tiered_billing.go`：保留 `ImageSpecPrice`、`GetImageSpecPriceCopy`、`OverlayImageSpecPrice`、`backup_auto_group` 与 `FixedPriceUnit`，合入上游 `pricingScopes`、`pluginEndpointTypes`、`PriceConfig`/`TaskPrice` 与 `CurrentPrice`。
+  - `controller/channel-test.go` / `controller/model.go` / `middleware/distributor.go` / `relay/common/relay_info.go`：保留 `input.UsingGroup = info.UsingGroup`、`ContextKeyTokenModelLimitEnabled`、`IsGroupUnlockedBySubscription`、`TokenBackupGroup` 与 `SubscriptionBillingMode`，合入上游任务渠道同步生图测试、`channel_test_unsupported`、`PricedTaskModels`、`ChannelServesTaskPlugin` 与 `TaskPriceSource`/`TaskPriceModel`。
+  - `web/src/features/system-settings/models/task-plugin-pricing-editor.tsx`：保留本地 `availableGroups` 属性与向 `TaskUsagePricingEditor` 的透传。
+  - `web/src/features/usage-logs/components/dialogs/details-dialog.tsx` / `detail-preview.test.tsx` / `types.ts` / `channel-actions.ts` / `model-pricing-core.ts`：保留本地 `request_ip`、`formatLogCacheHitRate`、`matchedFixedRequestRule`、`billing_group`、`imageSpecPrices` 与 `onSuccess?: (newId?: number) => void`，合入上游 `Price source` / `Usage source`、测试估算提示、`is_channel_test`、`UNSUPPORTED_CHANNEL_TEST` 与 `providerPricesOnly`。
+- 上游变更摘要：
+  - `ee963670b`：新增 `model/pricing_scope.go`，按实际服务渠道解析发现接口、报价与中继的任务价格（`PricedTaskModels`、`ProviderTaskPriced`、`ChannelServesTaskPlugin`）。
+  - `a1acc98e9`：管理端定价编辑直接编辑当前生效费率并保留继承的模型级价格（`providerPricesOnly`、紧凑模式编辑、未定价提示与变体渠道徽标）。
+  - `80c65a883`：按模型专属路由解析插件定价与手动渠道测试（`TaskModelBinding`、`ModelRelayRoutes`、仅对同步生图协议放行任务测试）。
+  - `910718fc6`：前端展示适用价格与用量/价格来源，并区分跳过的渠道测试（新增 18 条 7 语 i18n 键）。
+- 已还原 `bun run i18n:sync` 产生的 4 个已跟踪 `web/src/i18n/locales/_reports/*.untranslated.json` 报告文件变更，确保合并提交仅包含 50 个上游/冲突解决文件。
+- 全量变更清单可用 `git diff --name-status 47c022494 20f5e43a2` 追溯。
+
+#### 验证结果
+
+- 格式与空白：`gofmt -w`/`gofmt -l`（全部 21 个变更 `.go` 文件，无格式差异）、`git diff --cached --check` 通过，全仓无冲突标记、无临时文件残留。
+- 根模块编译：`go build ./... && go test ./... -run '^$' -count=1` 全部包编译通过（首次运行与 `bun run build` 并发重写 `web/dist/static/js/async/*` 冲突，构建完成后重跑全部通过）。
+- 定向与包 Go 测试（均退出码 0）：
+  - `go test ./model -run 'Test.*Pricing|Test.*Ability|Test.*Task' -count=1`：`PASS`（`0.894s`）。
+  - `go test ./controller -run 'Test.*Model|Test.*Channel|Test.*Plugin|Test.*Pricing|Test.*Task' -skip 'TestRelayKeepAlive' -count=1`：`PASS`（`4.842s`；跳过既有 `TestRelayKeepAlive*` nil-Redis panic 基线）。
+  - `go test ./pkg/jsplugin ./setting/billing_setting ./relay/helper ./relay -count=1`：`PASS`（`pkg/jsplugin` `0.603s`、`setting/billing_setting` `0.922s`、`relay/helper` `3.669s`、`relay` `1.028s`）。
+  - `go test ./service -run 'Test.*Task|Test.*Billing|Test.*Quota' -count=1`：`PASS`（`1.796s`）。
+  - `go test ./middleware -run 'Test.*Task|Test.*Distribute|Test.*Plugin' -count=1`：`PASS`（`1.575s`）。
+  - `go test . -count=1`：`PASS`（`0.959s`）。
+- 真实三库验证（针对 `model/ability.go` 中 `enabledPricingAbilities` SQL 改动；使用 OrbStack Docker 临时容器与独立验证程序 `scratch/dbcheck.go`，验证双次 `model.InitDB()` 幂等性、`GetAllEnableAbilityWithChannels` 校验 `TaskSetting`/`PluginSettings`、`PricedTaskModels`、`GetModelPricingSnapshot`、`GetModelPricingIssues`）：
+  - SQLite `3.50.4`：`DB_CHECK_OK rows=117 priced=map[dbcheck-task-model:false] ordinary_ids=[99102] issues=1`。
+  - MySQL `8.4.13`：`DB_CHECK_OK rows=3 priced=map[dbcheck-task-model:false] ordinary_ids=[99102] issues=1`。
+  - PostgreSQL `18.7`（`aarch64-unknown-linux-musl`）：`DB_CHECK_OK rows=3 priced=map[dbcheck-task-model:false] ordinary_ids=[99102] issues=1`。
+  - 验证完成后临时容器均已删除（无残留容器）。
+- 前端校验与构建：
+  - `bun run i18n:sync`：7 份语言文件均合法且为 `8000` 个键，全部 `missing=0`、`extras=0`，18 个上游新增键在 7 语中均完全一致；未翻译计数与基线一致（`ja: 5`、`ru: 7`、`zh: 3`，其余为 `0`）。
+  - `bunx oxfmt -c .oxfmtrc.json --write/--check`（22 个变更 TS/TSX 文件）：全部通过。
+  - `bunx oxlint -c .oxlintrc.json`（22 个变更 TS/TSX 文件）：1 个既有 warning（`model-pricing-core.ts:293` 未使用变量 `specRows`）与 1 个既有 error（`model-pricing-panel.tsx:86` `set-state-in-effect`，合并未改动该 `useEffect`）。
+  - 定向 Vitest：
+    - `plugin-pricing.test.tsx`：`28/28` 通过。
+    - `pricing.test.ts`、`task-group-pricing-editor.test.tsx`、`src/i18n`：全部通过。
+    - `detail-preview.test.tsx`：单独复跑 `35/35` 通过（首次并发执行时 `admin=true` 弹窗用例出现 1 次 jsdom 渲染时序波动）。
+  - 既有基线（未由本次合并引入，本次未改动）：
+    - `channel-test-dialog-endpoints.test.tsx`（4 个用例）失败：`TypeError: getPageNumbers is not a function`（因仓库既有 `web/src/lib/utils.js` 遮蔽 `utils.ts` 导出，与 `pricing-sync.test.tsx` / `access-tokens-card.test.tsx` 为同一已知基线）。
+    - 扩展运行 `src/features/model-pricing/__tests__/` 与 `src/features/system-settings/models/__tests__/`（19 个文件）：9 通过 / 10 失败（170 passed / 47 failed），均属既有基线问题（`happy-dom` 缺失、本地 `imageSpecPrices` 参数错位导致 `editor-currency`/`editor-layout` 失败、`model-pricing-snapshots.test.ts`、`task-pricing-copy.test.tsx`、`group-pricing-decimals.test.tsx`、`group-settings.test.tsx`、`save-errors.test.tsx` 以及 `getPageNumbers`）。
+  - 生产构建：`cd web && DISABLE_ESLINT_PLUGIN='true' bun run build` 通过（`27.5s`，总计 `69067.6 kB`，gzip `21492.6 kB`）。
+
+#### 发布与工作流
+
+- 版本：`v1.1.231`（在合并记录提交之后通过 `chore(release): bump version to v1.1.231` 更新 `VERSION`）
+- 标签：`v1.1.231`（轻量 tag，打在版本提交上）
+- 监测中，待工作流结束后补记各平台最终结果。
