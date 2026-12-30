@@ -157,6 +157,70 @@ describe('usage log CSV export', () => {
     expect(row.at(-1)).toBe('充值 $5')
   })
 
+  test('balance migration consume log exports migrated cost and leaves API-call cells empty', async () => {
+    const i18n = createInstance()
+    await i18n.init({
+      lng: 'zh',
+      resources: {
+        zh: {
+          translation: {
+            Time: '时间',
+            Type: '类型',
+            User: '用户',
+            Channel: '渠道',
+            Consume: '消耗',
+            'Balance migrated to {{app}} ({{target}}): {{quota}} ({{usd}} USD), migration ID {{id}}':
+              '余额已迁移至 {{app}}（{{target}}）：{{quota}}（{{usd}} USD），交易号 {{id}}',
+          },
+        },
+      },
+    })
+    const migration: UsageLog = {
+      ...consumeLog,
+      type: 2,
+      token_name: '',
+      token_id: 0,
+      model_name: '',
+      channel: 0,
+      channel_name: '',
+      group: '',
+      quota: 0,
+      prompt_tokens: 0,
+      completion_tokens: 0,
+      use_time: 0,
+      is_stream: false,
+      content: 'Balance migrated',
+      other: JSON.stringify({
+        content_parts: [
+          {
+            key: 'Balance migrated to {{app}} ({{target}}): {{quota}} ({{usd}} USD), migration ID {{id}}',
+            params: {
+              app: 'Sub2API Prod',
+              target: 'sub_user_42',
+              quota: 2_000_000,
+              usd: '4.000000',
+              id: 's2a_mig_demo',
+            },
+          },
+        ],
+        migration_id: 's2a_mig_demo',
+        amount_quota: 2_000_000,
+        amount_usd: '4.000000',
+      }),
+    }
+
+    const row = getLogCsvRow(migration, true, i18n.t)
+
+    expect(row[1]).toBe('消耗')
+    expect(row[2]).toBe('alice')
+    expect(row.slice(3, 12)).toEqual(['', '', '', '', '', '', '', '', ''])
+    expect(row[12]).toBe('$4')
+    expect(row[13]).toBe('')
+    expect(row.at(-1)).toBe(
+      '余额已迁移至 Sub2API Prod（sub_user_42）：2000000（4.000000 USD），交易号 s2a_mig_demo'
+    )
+  })
+
   test('cells are quoted and text that starts a formula stays text', () => {
     expect(
       toCsvLine(['=HYPERLINK("x")', '-12.5', '+cmd', 'a"b', 'two\nlines'])

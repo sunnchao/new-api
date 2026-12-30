@@ -414,6 +414,17 @@ func ExecuteSub2APIBalanceMigration(input Sub2APIBalanceMigrationInput) (*Sub2AP
 	return result, nil
 }
 
+// recordSub2APIMigrationLog writes a user-facing consume log (type=2) for a
+// committed Sub2API balance migration.
+//
+// Quota intentionally stays 0 while the exact migrated quota and USD snapshot
+// are recorded in Content and Other (amount_quota, amount_usd,
+// balance_before_quota, balance_after_quota) so SUM(quota) in /api/log/stat
+// and /api/log/self/stat is not polluted by non-API transfers and large int64
+// migrations (up to MaxWalletQuota) cannot overflow 32-bit logs.quota columns
+// such as ClickHouse Int32. Writing via createLog directly (instead of
+// RecordConsumeLog) leaves quota_data dashboard metrics untouched and keeps
+// financial deduction records even when common.LogConsumeEnabled is false.
 func recordSub2APIMigrationLog(m *Sub2APIBalanceMigration, requestID string) {
 	if LOG_DB == nil || m == nil {
 		return
@@ -440,7 +451,7 @@ func recordSub2APIMigrationLog(m *Sub2APIBalanceMigration, requestID string) {
 		UserId:    m.UserID,
 		Username:  m.Username,
 		CreatedAt: m.CompletedAt,
-		Type:      LogTypeTopup,
+		Type:      LogTypeConsume,
 		Content:   content,
 		Quota:     0,
 		RequestId: requestID,
