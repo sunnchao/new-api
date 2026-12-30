@@ -18,13 +18,21 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { flexRender, getCoreRowModel, createTable } from '@tanstack/react-table'
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
 import { afterAll, afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import en from '@/i18n/locales/en.json'
 import zh from '@/i18n/locales/zh.json'
+import { api } from '@/lib/api'
 import {
   DEFAULT_CURRENCY_CONFIG,
   useSystemConfigStore,
@@ -33,6 +41,7 @@ import {
 import type { UsageLog } from '../../data/schema'
 import type { LogOtherData } from '../../types'
 import { useCommonLogsColumns } from '../columns/common-logs-columns'
+import { UsageLogsProvider } from '../usage-logs-provider'
 
 vi.mock('@lobehub/icons', () => ({}))
 vi.hoisted(() => {
@@ -101,6 +110,9 @@ const previousConfig = useSystemConfigStore.getState().config
 let client: QueryClient
 const i18n = createInstance()
 beforeEach(async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: {} },
+  } as never)
   await i18n.init({
     lng: 'en',
     resources: { en, zh },
@@ -118,6 +130,7 @@ beforeEach(async () => {
   )
 })
 afterEach(() => {
+  cleanup()
   client.clear()
   useSystemConfigStore.getState().setConfig(previousConfig)
 })
@@ -590,3 +603,149 @@ test.each(['missing schema', 'unsupported expression', 'unknown tier'])(
     )
   }
 )
+
+function BalanceMigrationRow(props: { log: UsageLog; isAdmin: boolean }) {
+  const table = createTable({
+    state: {},
+    onStateChange: vi.fn(),
+    renderFallbackValue: null,
+    data: [props.log],
+    columns: useCommonLogsColumns(props.isAdmin, false),
+    getCoreRowModel: getCoreRowModel(),
+  })
+  return (
+    <UsageLogsProvider>
+      <table>
+        <tbody>
+          {table.getRowModel().rows.map((row) => (
+            <tr key={row.id}>
+              {row.getAllCells().map((cell) => (
+                <td key={cell.id} data-col={cell.column.id}>
+                  {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </UsageLogsProvider>
+  )
+}
+
+function makeBalanceMigrationLog(type = 2): UsageLog {
+  return {
+    id: 99,
+    user_id: 7,
+    created_at: 1788840000,
+    type,
+    content:
+      'Balance migrated to Sub2API Prod (sub_user_42): 2000000 (4.000000 USD), migration ID s2a_mig_demo',
+    username: 'alice',
+    token_name: '',
+    model_name: '',
+    quota: 0,
+    prompt_tokens: 0,
+    completion_tokens: 0,
+    use_time: 0,
+    is_stream: false,
+    channel: 0,
+    channel_name: '',
+    token_id: 0,
+    group: '',
+    ip: '',
+    request_ip: '',
+    other: JSON.stringify({
+      content_parts: [
+        {
+          key: 'Balance migrated to {{app}} ({{target}}): {{quota}} ({{usd}} USD), migration ID {{id}}',
+          params: {
+            app: 'Sub2API Prod',
+            target: 'sub_user_42',
+            quota: 2_000_000,
+            usd: '4.000000',
+            id: 's2a_mig_demo',
+          },
+        },
+      ],
+      migration_id: 's2a_mig_demo',
+      app_name: 'Sub2API Prod',
+      target_origin: 'https://sub.example.com',
+      target_account_id: 'sub_user_42',
+      amount_quota: 2_000_000,
+      amount_usd: '4.000000',
+      balance_before_quota: 10_000_000,
+      balance_after_quota: 8_000_000,
+    }),
+    request_id: 'req-mig-1',
+    upstream_request_id: '',
+  }
+}
+
+test.each([true, false])(
+  'balance migration consume log renders clean columns and details dialog for admin=%s',
+  async (isAdmin) => {
+    const log = makeBalanceMigrationLog(2)
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <QueryClientProvider client={client}>
+          <BalanceMigrationRow log={log} isAdmin={isAdmin} />
+        </QueryClientProvider>
+      </I18nextProvider>
+    )
+
+    const cellText = (col: string) =>
+      container.querySelector(`td[data-col="${col}"]`)?.textContent ?? ''
+
+    expect(cellText('created_at')).toContain('Consume')
+    if (isAdmin) {
+      expect(cellText('channel')).toBe('')
+    }
+    expect(cellText('token_name')).toBe('')
+    expect(cellText('model_name')).toBe('')
+    expect(cellText('is_stream')).toBe('')
+    expect(cellText('prompt_tokens')).toBe('')
+    expect(cellText('use_time')).toBe('')
+    expect(cellText('quota')).toBe('$4')
+    expect(cellText('content')).toContain('Balance migrated to Sub2API Prod')
+
+    await act(() => i18n.changeLanguage('zh'))
+    expect(cellText('created_at')).toContain('消耗')
+    expect(cellText('content')).toContain('余额已迁移至 Sub2API Prod')
+
+    await act(() => i18n.changeLanguage('en'))
+    fireEvent.click(
+      within(
+        container.querySelector('td[data-col="content"]') as HTMLElement
+      ).getByRole('button')
+    )
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByText('Balance migration')).toBeVisible()
+    expect(dialog.getByText('s2a_mig_demo')).toBeVisible()
+    expect(dialog.getByText('Sub2API Prod')).toBeVisible()
+    expect(dialog.getByText('https://sub.example.com')).toBeVisible()
+    expect(dialog.getByText('sub_user_42')).toBeVisible()
+    expect(dialog.getByText('$4 (4.000000 USD)')).toBeVisible()
+    expect(dialog.getByText('$20 → $16')).toBeVisible()
+    expect(dialog.queryByText('Billing Mode')).not.toBeInTheDocument()
+    expect(dialog.queryByText('Per-token')).not.toBeInTheDocument()
+  }
+)
+
+test('historical top-up balance migration log omits legacy top-up audit warning', async () => {
+  const log = makeBalanceMigrationLog(1)
+  render(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <BalanceMigrationRow log={log} isAdmin />
+      </QueryClientProvider>
+    </I18nextProvider>
+  )
+  fireEvent.click(
+    screen.getByRole('button', { name: /Balance migrated to Sub2API Prod/ })
+  )
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(dialog.getByText('Balance migration')).toBeVisible()
+  expect(
+    dialog.queryByText(/predates audit-info tracking/i)
+  ).not.toBeInTheDocument()
+})

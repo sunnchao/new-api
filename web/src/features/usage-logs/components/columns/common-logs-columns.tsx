@@ -67,6 +67,7 @@ import {
   decodeBillingExprB64,
   getTieredBillingSummary,
   hasAnyCacheTokens,
+  isBalanceMigrationLog,
   parseLogOther,
   isViolationFeeLog,
   logTokenName,
@@ -172,6 +173,11 @@ function buildTypeDetailSegments(
       muted: true,
     })
     return segments
+  }
+
+  if (isBalanceMigrationLog(other)) {
+    const text = renderLogContent(other, t) ?? log.content
+    return text ? [{ text }] : []
   }
 
   if (!other) return []
@@ -418,7 +424,7 @@ export function useCommonLogsColumns(
             } = useUsageLogsContext()
             const log = row.original
 
-            if (!isDisplayableLogType(log.type)) return null
+            if (!isDisplayableLogType(log.type) || log.channel <= 0) return null
 
             const other = parseLogOther(log.other)
             const affinity = other?.admin_info?.channel_affinity
@@ -733,14 +739,17 @@ export function useCommonLogsColumns(
 
           const modelInfo = formatModelName(log)
           const requestPlugins = parseLogOther(log.other)?.request_plugins
+          if (!modelInfo.name && !requestPlugins?.length) return null
 
           return (
             <div className='flex w-fit flex-col gap-0.5'>
-              <ModelBadge
-                modelName={modelInfo.name}
-                actualModel={modelInfo.actualModel}
-                responseModel={modelInfo.responseModel}
-              />
+              {modelInfo.name ? (
+                <ModelBadge
+                  modelName={modelInfo.name}
+                  actualModel={modelInfo.actualModel}
+                  responseModel={modelInfo.responseModel}
+                />
+              ) : null}
               {requestPlugins?.length ? (
                 <RequestPluginLogMarker items={requestPlugins} />
               ) : null}
@@ -754,10 +763,12 @@ export function useCommonLogsColumns(
         header: t('Stream'),
         cell: ({ row }) => {
           const log = row.original
-          if (!isTimingLogType(log.type)) return null
+          const other = parseLogOther(log.other)
+          if (!isTimingLogType(log.type) || isBalanceMigrationLog(other)) {
+            return null
+          }
 
           const useTime = row.getValue('use_time') as number
-          const other = parseLogOther(log.other)
           const tokensPerSecond =
             useTime > 0 && log.completion_tokens > 0
               ? log.completion_tokens / useTime
@@ -780,9 +791,10 @@ export function useCommonLogsColumns(
         header: t('Tokens', { context: 'usage' }),
         cell: ({ row }) => {
           const log = row.original
-          if (!isDisplayableLogType(log.type)) return null
-
           const other = parseLogOther(log.other)
+          if (!isDisplayableLogType(log.type) || isBalanceMigrationLog(other)) {
+            return null
+          }
 
           const promptTokens = log.prompt_tokens || 0
           const completionTokens = log.completion_tokens || 0
@@ -870,10 +882,12 @@ export function useCommonLogsColumns(
         header: t('Timing'),
         cell: ({ row }) => {
           const log = row.original
-          if (!isTimingLogType(log.type)) return null
+          const other = parseLogOther(log.other)
+          if (!isTimingLogType(log.type) || isBalanceMigrationLog(other)) {
+            return null
+          }
 
           const useTime = row.getValue('use_time') as number
-          const other = parseLogOther(log.other)
 
           return (
             <TimingMetricsCell

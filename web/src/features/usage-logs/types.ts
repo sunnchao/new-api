@@ -375,6 +375,15 @@ export interface LogOtherData {
   subscription_consumed?: number
   subscription_remain?: number
   subscription_total?: number
+  // Balance migration fields (Sub2API balance transfer)
+  migration_id?: string
+  app_name?: string
+  target_origin?: string
+  target_account_id?: string
+  amount_quota?: number
+  amount_usd?: string
+  balance_before_quota?: number
+  balance_after_quota?: number
 }
 
 /**

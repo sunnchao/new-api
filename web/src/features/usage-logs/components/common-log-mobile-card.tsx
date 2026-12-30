@@ -37,8 +37,10 @@ import type { UsageLog } from '../data/schema'
 import {
   formatLogCacheHitRate,
   formatModelName,
+  getDisplayLogQuota,
   getLogCacheHitRate,
   getLogCacheWriteTokens,
+  isBalanceMigrationLog,
   logTokenName,
   parseLogOther,
 } from '../lib/format'
@@ -80,7 +82,8 @@ export function CommonLogMobileCard<TData>(props: {
   const log = props.log
   const other = parseLogOther(log.other)
   const displayable = isDisplayableLogType(log.type)
-  const timing = isTimingLogType(log.type)
+  const balanceMigration = isBalanceMigrationLog(other)
+  const timing = isTimingLogType(log.type) && !balanceMigration
   const model = formatModelName(log)
   const config = getLogTypeConfig(log.type, other)
   const group = log.group || other?.group || ''
@@ -96,7 +99,7 @@ export function CommonLogMobileCard<TData>(props: {
     },
     cost: {
       label: t('Cost'),
-      value: formatLogQuota(log.quota),
+      value: formatLogQuota(getDisplayLogQuota(log.quota, other)),
       visible: displayable && props.cells.has('quota'),
     },
     time: {
@@ -113,7 +116,7 @@ export function CommonLogMobileCard<TData>(props: {
     channel: {
       label: t('Channel'),
       value: [log.channel_name, `#${log.channel}`].filter(Boolean).join(' '),
-      visible: displayable && props.cells.has('channel'),
+      visible: displayable && props.cells.has('channel') && log.channel > 0,
       sensitive: true,
     },
     request_ip: {

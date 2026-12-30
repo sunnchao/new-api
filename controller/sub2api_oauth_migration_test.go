@@ -812,12 +812,29 @@ func TestSub2APIBalanceValidationConcurrencyTimeoutAndLedgerConsistency(t *testi
 
 	var logs []model.Log
 	require.NoError(t, model.LOG_DB.Find(&logs).Error)
+	require.Len(t, logs, 3)
 	for _, entry := range logs {
+		assert.Equal(t, model.LogTypeConsume, entry.Type)
+		assert.Zero(t, entry.Quota)
+		assert.Empty(t, entry.ModelName)
+		assert.Empty(t, entry.TokenName)
+		assert.Zero(t, entry.TokenId)
+		assert.Zero(t, entry.ChannelId)
+		assert.Zero(t, entry.PromptTokens)
+		assert.Zero(t, entry.CompletionTokens)
 		assert.NotContains(t, entry.Content, secret)
 		assert.NotContains(t, entry.Content, token)
 		assert.NotContains(t, entry.Other, secret)
 		assert.NotContains(t, entry.Other, token)
+		var other map[string]any
+		require.NoError(t, common.UnmarshalJsonStr(entry.Other, &other))
+		assert.NotEmpty(t, other["migration_id"])
+		assert.NotNil(t, other["amount_quota"])
+		assert.NotEmpty(t, other["amount_usd"])
+		assert.NotEmpty(t, other["content_parts"])
 	}
+	assert.Zero(t, storedUser.UsedQuota)
+	assert.Zero(t, storedUser.RequestCount)
 	// Historical migration query preserves original committed quota_per_unit snapshot.
 	common.QuotaPerUnit = 1_000_000
 	histRec := f.doJSON(http.MethodGet, "/api/sso/sub2api/balance/migrations/"+idemKey, "", "", clientHeaders(app.ClientID, secret, token))
@@ -866,4 +883,219 @@ func TestSub2APILogoResolutionSafety(t *testing.T) {
 
 	_, resolved = common.ResolveSub2APILogo("//evil.example/logo.png", migTestIssuer, "")
 	assert.Equal(t, migTestIssuer+"/logo.png", resolved)
+}
+
+func TestSub2APIMigrationLogTypeQueryAndStats(t *testing.T) {
+	f := newSub2APIMigrationFixture(t, true)
+	require.NoError(t, model.DB.AutoMigrate(&model.Channel{}))
+	logGroup := f.engine.Group("/api/log")
+	{
+		logGroup.GET("/", middleware.AdminAuth(), GetAllLogs)
+		logGroup.GET("/self", middleware.UserAuth(), GetUserLogs)
+		logGroup.GET("/stat", middleware.AdminAuth(), GetLogsStat)
+		logGroup.GET("/self/stat", middleware.UserAuth(), GetLogsSelfStat)
+		logGroup.GET("/export", middleware.AdminAuth(), ExportAllLogs)
+	}
+
+	prevExport := common.DataExportEnabled
+	prevConsumeLog := common.LogConsumeEnabled
+	common.DataExportEnabled = true
+	common.LogConsumeEnabled = true
+	model.CacheQuotaDataLock.Lock()
+	prevQuotaCache := model.CacheQuotaData
+	model.CacheQuotaData = make(map[string]*model.QuotaData)
+	model.CacheQuotaDataLock.Unlock()
+	t.Cleanup(func() {
+		common.DataExportEnabled = prevExport
+		common.LogConsumeEnabled = prevConsumeLog
+		model.CacheQuotaDataLock.Lock()
+		model.CacheQuotaData = prevQuotaCache
+		model.CacheQuotaDataLock.Unlock()
+	})
+
+	f.saveIssuer(t, migTestIssuer)
+	app, secret := f.createApp(t, "App Log Check", migTestOriginA, migTestCallback, true, true)
+	_, token := f.issueGrant(t, app.ClientID, secret, migTestCallback, "profile balance:read balance:migrate", "balance_migrate", false)
+
+	now := time.Now().Unix()
+	apiLog := &model.Log{
+		UserId:           f.user.Id,
+		Username:         f.user.Username,
+		CreatedAt:        now - 300,
+		Type:             model.LogTypeConsume,
+		ModelName:        "gpt-4o",
+		TokenName:        "api-key",
+		TokenId:          9,
+		ChannelId:        7,
+		Quota:            12345,
+		PromptTokens:     100,
+		CompletionTokens: 50,
+		RequestId:        "req-normal-api",
+	}
+	require.NoError(t, model.LOG_DB.Create(apiLog).Error)
+
+	// Execute one balance migration and replay it with the same idempotency key.
+	idemKey := "s2a_mig_log_type_0001"
+	migBody, _ := common.Marshal(map[string]any{
+		"idempotency_key":         idemKey,
+		"expected_sub":            strconv.Itoa(f.user.Id),
+		"amount_quota":            2_000_000,
+		"expected_quota_per_unit": 500000,
+		"expected_amount_usd":     "4.000000",
+		"user_confirmed":          true,
+		"confirmation_scope":      "balance:migrate",
+		"confirmed_at":            now,
+		"target_account_id":       "sub_user_log_1",
+	})
+	migRec := f.doJSON(http.MethodPost, "/api/sso/sub2api/balance/migrate", string(migBody), "", clientHeaders(app.ClientID, secret, token))
+	require.Equal(t, http.StatusOK, migRec.Code, migRec.Body.String())
+	var migResp map[string]any
+	require.NoError(t, common.Unmarshal(migRec.Body.Bytes(), &migResp))
+	migrationID, _ := migResp["migration_id"].(string)
+	require.NotEmpty(t, migrationID)
+
+	replayRec := f.doJSON(http.MethodPost, "/api/sso/sub2api/balance/migrate", string(migBody), "", clientHeaders(app.ClientID, secret, token))
+	require.Equal(t, http.StatusOK, replayRec.Code, replayRec.Body.String())
+	assert.Contains(t, replayRec.Body.String(), `"idempotent_replay":true`)
+
+	rangeQuery := "start_timestamp=" + strconv.FormatInt(now-3600, 10) + "&end_timestamp=" + strconv.FormatInt(now+600, 10)
+
+	// Personal consume log list includes both the API log and the migration log.
+	selfConsumeRec := f.doJSON(http.MethodGet, "/api/log/self?type=2&"+rangeQuery, "", f.userAccess, nil)
+	require.Equal(t, http.StatusOK, selfConsumeRec.Code, selfConsumeRec.Body.String())
+	var selfConsume struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Total int         `json:"total"`
+			Items []model.Log `json:"items"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(selfConsumeRec.Body.Bytes(), &selfConsume))
+	require.True(t, selfConsume.Success)
+	require.Equal(t, 2, selfConsume.Data.Total)
+	var migLog model.Log
+	foundMig := false
+	for _, item := range selfConsume.Data.Items {
+		if strings.Contains(item.Other, migrationID) {
+			migLog = item
+			foundMig = true
+		}
+	}
+	require.True(t, foundMig)
+	assert.Equal(t, model.LogTypeConsume, migLog.Type)
+	assert.Zero(t, migLog.Quota)
+	assert.Empty(t, migLog.ModelName)
+	assert.Zero(t, migLog.ChannelId)
+	assert.Empty(t, migLog.ChannelName)
+	var migOther map[string]any
+	require.NoError(t, common.UnmarshalJsonStr(migLog.Other, &migOther))
+	assert.Equal(t, migrationID, migOther["migration_id"])
+	assert.Equal(t, float64(2_000_000), migOther["amount_quota"])
+	assert.Equal(t, "4.000000", migOther["amount_usd"])
+	assert.NotEmpty(t, migOther["content_parts"])
+	assert.NotContains(t, migOther, "admin_info")
+
+	// Migration log no longer appears under Top-up (type=1).
+	selfTopupRec := f.doJSON(http.MethodGet, "/api/log/self?type=1&"+rangeQuery, "", f.userAccess, nil)
+	require.Equal(t, http.StatusOK, selfTopupRec.Code, selfTopupRec.Body.String())
+	var selfTopup struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Total int `json:"total"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(selfTopupRec.Body.Bytes(), &selfTopup))
+	require.True(t, selfTopup.Success)
+	assert.Zero(t, selfTopup.Data.Total)
+
+	// Admin log list returns both records with channel=0/channel_name="" for the migration log.
+	adminConsumeRec := f.doJSON(http.MethodGet, "/api/log/?type=2&username="+url.QueryEscape(f.user.Username)+"&"+rangeQuery, "", f.adminAccess, nil)
+	require.Equal(t, http.StatusOK, adminConsumeRec.Code, adminConsumeRec.Body.String())
+	var adminConsume struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Total int         `json:"total"`
+			Items []model.Log `json:"items"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(adminConsumeRec.Body.Bytes(), &adminConsume))
+	require.True(t, adminConsume.Success)
+	require.Equal(t, 2, adminConsume.Data.Total)
+	foundAdminMig := false
+	for _, item := range adminConsume.Data.Items {
+		if strings.Contains(item.Other, migrationID) {
+			foundAdminMig = true
+			assert.Equal(t, model.LogTypeConsume, item.Type)
+			assert.Zero(t, item.ChannelId)
+			assert.Empty(t, item.ChannelName)
+		}
+	}
+	assert.True(t, foundAdminMig)
+
+	// Stat endpoints stay unpolluted by the migrated amount (quota=12345, tpm=0).
+	selfStatRec := f.doJSON(http.MethodGet, "/api/log/self/stat?"+rangeQuery, "", f.userAccess, nil)
+	require.Equal(t, http.StatusOK, selfStatRec.Code, selfStatRec.Body.String())
+	var selfStat struct {
+		Success bool       `json:"success"`
+		Data    model.Stat `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(selfStatRec.Body.Bytes(), &selfStat))
+	require.True(t, selfStat.Success)
+	assert.Equal(t, 12345, selfStat.Data.Quota)
+	assert.Zero(t, selfStat.Data.Tpm)
+
+	adminStatRec := f.doJSON(http.MethodGet, "/api/log/stat?username="+url.QueryEscape(f.user.Username)+"&"+rangeQuery, "", f.adminAccess, nil)
+	require.Equal(t, http.StatusOK, adminStatRec.Code, adminStatRec.Body.String())
+	var adminStat struct {
+		Success bool       `json:"success"`
+		Data    model.Stat `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(adminStatRec.Body.Bytes(), &adminStat))
+	require.True(t, adminStat.Success)
+	assert.Equal(t, 12345, adminStat.Data.Quota)
+	assert.Zero(t, adminStat.Data.Tpm)
+
+	// Export streams both consume logs and ends with count=2.
+	exportRec := f.doJSON(http.MethodGet, "/api/log/export?type=2&username="+url.QueryEscape(f.user.Username)+"&"+rangeQuery, "", f.adminAccess, nil)
+	require.Equal(t, http.StatusOK, exportRec.Code, exportRec.Body.String())
+	lines := strings.Split(strings.TrimSpace(exportRec.Body.String()), "\n")
+	require.Len(t, lines, 3)
+	var exportTail map[string]any
+	require.NoError(t, common.UnmarshalJsonStr(lines[2], &exportTail))
+	assert.Equal(t, true, exportTail["success"])
+	assert.Equal(t, map[string]any{"count": float64(2)}, exportTail["data"])
+
+	// Reconciliation queries still return the committed migration record.
+	qByKey := f.doJSON(http.MethodGet, "/api/sso/sub2api/balance/migrations/"+idemKey, "", "", clientHeaders(app.ClientID, secret, token))
+	require.Equal(t, http.StatusOK, qByKey.Code, qByKey.Body.String())
+	assert.Contains(t, qByKey.Body.String(), migrationID)
+	qByID := f.doJSON(http.MethodGet, "/api/sso/sub2api/balance/migrations/by-id/"+migrationID, "", "", clientHeaders(app.ClientID, secret, token))
+	require.Equal(t, http.StatusOK, qByID.Code, qByID.Body.String())
+	assert.Contains(t, qByID.Body.String(), migrationID)
+
+	// Disabling LogConsumeEnabled still writes financial balance migration logs
+	// and never pollutes dashboard CacheQuotaData.
+	common.LogConsumeEnabled = false
+	secondBody, _ := common.Marshal(map[string]any{
+		"idempotency_key":         "s2a_mig_log_type_0002",
+		"expected_sub":            strconv.Itoa(f.user.Id),
+		"amount_quota":            500_000,
+		"expected_quota_per_unit": 500000,
+		"expected_amount_usd":     "1.000000",
+		"user_confirmed":          true,
+		"confirmation_scope":      "balance:migrate",
+		"confirmed_at":            now,
+		"target_account_id":       "sub_user_log_2",
+	})
+	secondRec := f.doJSON(http.MethodPost, "/api/sso/sub2api/balance/migrate", string(secondBody), "", clientHeaders(app.ClientID, secret, token))
+	require.Equal(t, http.StatusOK, secondRec.Code, secondRec.Body.String())
+
+	var totalConsumeLogs int64
+	require.NoError(t, model.LOG_DB.Model(&model.Log{}).Where("user_id = ? AND type = ?", f.user.Id, model.LogTypeConsume).Count(&totalConsumeLogs).Error)
+	assert.Equal(t, int64(3), totalConsumeLogs)
+
+	model.CacheQuotaDataLock.Lock()
+	cacheLen := len(model.CacheQuotaData)
+	model.CacheQuotaDataLock.Unlock()
+	assert.Zero(t, cacheLen)
 }

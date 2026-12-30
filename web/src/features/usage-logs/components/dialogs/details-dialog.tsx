@@ -86,6 +86,7 @@ import {
   getTieredBillingSummary,
   getMatchedFixedRequestRule,
   hasAnyCacheTokens,
+  isBalanceMigrationLog,
   isViolationFeeLog,
   getFirstResponseTimeColor,
   getResponseTimeColor,
@@ -600,6 +601,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const typeConfig = getLogTypeConfig(props.log.type, other)
 
   const isViolation = isViolationFeeLog(other)
+  const isBalanceMigration = isBalanceMigrationLog(other)
   const isRefund = props.log.type === 6
   const isConsume = props.log.type === 2
   const isTopup = props.log.type === 1
@@ -618,7 +620,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
     other?.admin_info?.task_plugin?.key
   )
   const hasAudioTokens = other?.ws || other?.audio
-  const showTiming = isTimingLogType(props.log.type)
+  const showTiming = isTimingLogType(props.log.type) && !isBalanceMigration
   const showAdminIp =
     !!props.log.ip && (showTiming || (props.isAdmin && isTopup))
   const adminInfo = other?.admin_info
@@ -651,7 +653,8 @@ export function DetailsDialog(props: DetailsDialogProps) {
           },
         ].filter(Boolean) as Array<{ label: string; value: string }>)
       : []
-  const showLegacyTopupWarning = isTopup && props.isAdmin && !adminInfo
+  const showLegacyTopupWarning =
+    isTopup && props.isAdmin && !adminInfo && !isBalanceMigration
   const showTopupAuditSection =
     isTopup &&
     props.isAdmin &&
@@ -1033,6 +1036,58 @@ export function DetailsDialog(props: DetailsDialogProps) {
           </DetailSection>
         )}
 
+        {/* Balance migration details */}
+        {isBalanceMigration && other && (
+          <DetailSection label={t('Balance migration')}>
+            {other.migration_id && (
+              <DetailRow
+                label={t('Migration ID')}
+                value={other.migration_id}
+                mono
+              />
+            )}
+            {other.app_name && (
+              <DetailRow label={t('Application')} value={other.app_name} />
+            )}
+            {other.target_origin && (
+              <DetailRow
+                label={t('Target site origin')}
+                value={other.target_origin}
+                mono
+              />
+            )}
+            {other.target_account_id && (
+              <DetailRow
+                label={t('Target User')}
+                value={other.target_account_id}
+                mono
+              />
+            )}
+            {typeof other.amount_quota === 'number' &&
+              Number.isFinite(other.amount_quota) && (
+                <DetailRow
+                  label={t('Amount')}
+                  value={
+                    other.amount_usd
+                      ? `${formatLogQuota(other.amount_quota)} (${other.amount_usd} USD)`
+                      : formatLogQuota(other.amount_quota)
+                  }
+                  mono
+                />
+              )}
+            {typeof other.balance_before_quota === 'number' &&
+              Number.isFinite(other.balance_before_quota) &&
+              typeof other.balance_after_quota === 'number' &&
+              Number.isFinite(other.balance_after_quota) && (
+                <DetailRow
+                  label={t('Balance')}
+                  value={`${formatLogQuota(other.balance_before_quota)} → ${formatLogQuota(other.balance_after_quota)}`}
+                  mono
+                />
+              )}
+          </DetailSection>
+        )}
+
         {props.isAdmin && adminInfo?.task_plugin ? (
           <DetailSection label={t('Task Plugin')}>
             <DetailRow
@@ -1317,7 +1372,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
         )}
 
         {/* Billing breakdown (consume type) */}
-        {isConsume && other && !isViolation && (
+        {isConsume && other && !isViolation && !isBalanceMigration && (
           <BillingBreakdown
             log={props.log}
             other={other}
