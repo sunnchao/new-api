@@ -986,4 +986,13 @@
 
 #### 发布与工作流
 
-- 按 PATCH 递增至 `v1.1.229`，计划在独立 `VERSION` 提交上创建同名轻量标签，推送 `origin/main_sunnchao` 与标签后回填工作流和镜像结果。
+- 合并记录提交 `bd3156b4dfcac74ad114205c4aa374884929138c` 后，独立提交 `69f822b297b4263086a30c76a7665d3d280b4ed7` 将 `VERSION` 递增至 `v1.1.229`。已依次推送 `origin/main_sunnchao` 与指向版本提交的轻量标签。正式版于 `2026-12-30T02:50:34Z` 发布，核验时共 8 个附件。[Tag](https://github.com/sunnchao/new-api/tree/v1.1.229) · [Release](https://github.com/sunnchao/new-api/releases/tag/v1.1.229)
+- Release 工作流整体为 `failure`。Linux 和 Windows 成功，macOS 未获分配 runner。[Release #52665508948](https://github.com/sunnchao/new-api/actions/runs/52665508948)
+  - Linux（job `162983990793`，4m22s，含 amd64 无 AVX 启动校验）与 Windows（job `162983990093`，6m30s）已发布 `new-api-v1.1.229`、`new-api-arm64-v1.1.229`、`new-api-v1.1.229.exe`、`checksums-linux.txt`、`checksums-windows.txt` 与 `THIRD-PARTY-LICENSES.md`。下载的三个二进制文件 SHA-256 均与对应清单一致。
+  - macOS（job `162983989747`）从 `02:46:16Z` 排队至 `03:01:17Z`，15m01s 后取消，执行 0 步。GitHub 注明 macOS arm64 托管 runner 容量不足，报错 `The job was not acquired by Runner of type hosted even after multiple attempts`。待容量恢复后执行 `gh run rerun 52665508948 -R sunnchao/new-api --failed` 补齐 `new-api-macos-v1.1.229` 和 `checksums-macos.txt`。[任务记录](https://github.com/sunnchao/new-api/actions/runs/52665508948/job/162983989747)
+- Electron 工作流为 `success`。Windows 构建（job `162983989420`，7m12s）生成 `windows-build`（artifact `18206345657`，SHA-256 `e583f98661650932f6a303e71e70266d78a499ab29fcfaa0103a7c649d2c0c64`）。发布步骤（job `162987102844`，12s）报告 `Pattern 'windows-build/*' does not match any files`，两个 EXE 位于压缩包根目录。核验构建提交及压缩包摘要后，使用 `gh release upload` 原样补传，Release 附件大小和 SHA-256 均与原件一致。[Build Electron App #52665508890](https://github.com/sunnchao/new-api/actions/runs/52665508890)
+  - 便携版 `New-API-App.1.1.229.exe`（138600393 字节），SHA-256 `fad4ee102244d91f58271bffb409c2deb25d30037c2cf36c0b607b1761ff497e`。
+  - 安装版 `New-API-App.Setup.1.1.229.exe`（138843122 字节），SHA-256 `d2f13d828d54e848a24d00e458cf48460e80c7d76eda41310817cc2234fe6d09`。
+- Docker 工作流为 `success`。amd64（job `162983989442`，5m07s）、arm64（job `162983989814`，6m19s）与双仓库多架构清单（job `162986747559`，14s）均一次成功。[Publish Docker image #52665508886](https://github.com/sunnchao/new-api/actions/runs/52665508886)
+  - 使用 `docker buildx imagetools inspect` 核验 `ghcr.io/sunnchao/new-api` 和 `sunchaowang/new-api` 的 `latest` 与 `v1.1.229`，四个引用的索引摘要均为 `sha256:fb5841ba12d96220a49f1ee94b0153c0bd8f1f4ef149c9a48ee26c8bddc9dec2`。
+  - `linux/amd64` 清单为 `sha256:3460ad2763212f04490f768482d6ef0611fceb409723356fac43cbd6806b5958`，`linux/arm64` 清单为 `sha256:2ab0ead7e3ad10ba219da339b4dd62d4594264b3feb8252baa94f7e9c02d4b4b`。四个引用的两种架构均标注 `org.opencontainers.image.revision=69f822b297b4263086a30c76a7665d3d280b4ed7` 与 `org.opencontainers.image.version=v1.1.229`。
