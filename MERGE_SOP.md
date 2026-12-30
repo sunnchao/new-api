@@ -1153,3 +1153,59 @@
   - `Release (Linux, macOS, Windows)` — run `52730556116`（https://github.com/sunnchao/new-api/actions/runs/52730556116）：部分成功（整体 `failure`）。`Linux Release`（job `163198727681`，4m00s，含 amd64 无 AVX 启动校验、arm64、checksums 与 `THIRD-PARTY-LICENSES.md`）与 `Windows Release`（job `163198727632`，4m49s）均一次性成功并已发布至 `v1.1.231` Release（https://github.com/sunnchao/new-api/releases/tag/v1.1.231，发布于 `2026-12-30T10:29:51Z`，含 `new-api-v1.1.231`、`new-api-arm64-v1.1.231`、`new-api-v1.1.231.exe`、`checksums-linux.txt`、`checksums-windows.txt` 与 `THIRD-PARTY-LICENSES.md`）；`macOS Release`（job `163198727369`）因 GitHub 托管 macOS arm64 runner 容量不足未分配到机器（`steps: 0`，于 `2026-12-30T10:41:00Z` 满 15m01s 后 `cancelled`，报错 `The job was not acquired by Runner of type hosted even after multiple attempts`，附注 `Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.`），待 GitHub runner 容量恢复后可执行 `gh run rerun 52730556116 -R sunnchao/new-api --failed` 补齐 macOS 产物。
   - `Publish Docker image (Multi-arch)` — run `52730556114`（https://github.com/sunnchao/new-api/actions/runs/52730556114）：一次性全部成功（amd64 job `163198727249` 5m31s、arm64 job `163198727601` 6m34s 镜像构建推送与 Docker Hub / GHCR 多架构 manifest job `163202326586` 0m16s 均成功）。
   - `Build Electron App` — run `52730556140`（https://github.com/sunnchao/new-api/actions/runs/52730556140）：整体 `success`（`build (windows-latest)` job `163198727537`，9m55s，已生成 workflow artifact `windows-build`，ID `18232696944`、277529528 bytes、`sha256:579d8732828422dbce0ebcf0ec1426db985a7149d5b52779f685bd81cc8a3748`；`release` job `163204114284`，0m08s；产物目前仅保留在 Actions artifact 中，未出现在 GitHub Release 的 6 个附件列表中）。
+
+### 2026-12-30 — 合并额度迁移消耗日志优化到 main_sunnchao（版本 v1.1.232）
+
+#### 基本轨迹
+
+- 合并提交：`3113f5345ae53ac5b46c067e485fd4dd0afa4a89` — `Merge sunnchao/migration-log-consume into main_sunnchao`
+- 合并前本地 HEAD / `origin/main_sunnchao`：`39f355fdc1d0efe5255a244ba4d5df5e50a428cb`（`docs: record v1.1.231 workflow results in merge SOP`）
+- 源分支 `sunnchao/migration-log-consume` HEAD：`e74734c7391dd43b10024527e8ddddc660d5dc36`（`fix(sub2api): record balance migration user log as consume type`）
+- merge-base：`076611ecbbb024b187c7219e118989f67633225f`（`chore(release): bump version to v1.1.230`）
+- 变更规模：13 个文件，`+699 / -35`（仅包含源分支该单一提交；未合入/触碰 `sunnchao/usage-log-client-name`、`upstream/main` 及 `.github/workflows/docker-test-image.yml`）
+
+#### 合入提交清单
+
+- `e74734c73` fix(sub2api): record balance migration user log as consume type
+
+#### 冲突文件与解决方案
+
+- 本次合并无冲突文件（0 个冲突）。
+- 复核 3 个与 `v1.1.231` 上游同步重叠的自动合并文件，确认双方改动语义完整保留：
+  - `web/src/features/usage-logs/components/dialogs/details-dialog.tsx`：保留 `v1.1.231` 的 `Price source` / `Usage source` 与渠道测试估算提示，同时合入 `isBalanceMigration` 分支（隐藏计时、屏蔽旧版充值审计警告、展示 `Balance migration` 详情区块并跳过 `BillingBreakdown`）。
+  - `web/src/features/usage-logs/components/__tests__/detail-preview.test.tsx`：保留 `v1.1.231` 的渠道测试估算及 `task_price_source`/`task_price_model` 用例，同时合入迁移消耗日志列/多语言/详情弹窗及历史充值类型迁移日志用例。
+  - `web/src/features/usage-logs/types.ts`：保留 `task_price_source`、`task_price_model`、`is_channel_test` 字段，同时新增 `migration_id`、`app_name`、`target_origin`、`target_account_id`、`amount_quota`、`amount_usd`、`balance_before_quota`、`balance_after_quota`。
+
+#### 合并复核说明
+
+- 方案 A 行为复核：`model/sub2api_balance.go` 的 `recordSub2APIMigrationLog` 将迁移用户日志类型由 `LogTypeTopup`（`1`）改为 `LogTypeConsume`（`2`），保持 `logs.quota = 0` 以免污染 `/api/log/stat` 与 `/api/log/self/stat` 的 `SUM(quota)` 及触发 32 位日志表列溢出；精确迁移金额保存在 `content` 和 `other.amount_quota` / `other.amount_usd`，直写 `createLog` 保留 `LogConsumeEnabled = false` 下的财务记录且不污染 `CacheQuotaData`。
+- 前端展示复核：`web/src/features/usage-logs/lib/format.ts` 新增 `isBalanceMigrationLog` 与 `getDisplayLogQuota`；桌面列、移动端卡片、`LogCostDisplay`、详情弹窗与 CSV 导出在保持非 API 调用列为空（隐藏 `#0` 渠道、空模型、流式与耗时）的前提下读取 `other.amount_quota` 展示迁移金额。
+- 已按门禁要求查阅 `.agents/rules/billing.md`、`web/AGENTS.md` 与 `.agents/skills/i18n-translate/SKILL.md`；本次无新增/修改语言包键值，8 个迁移相关 i18n 键在全部 7 个语种中均已存在。
+
+#### 验证结果
+
+- 格式与空白：`gofmt -l model/sub2api_balance.go controller/sub2api_oauth_migration_test.go` 与 `git diff --cached --check` 均通过；`web/` 11 个变更 TS/TSX 文件 `bunx oxfmt -c .oxfmtrc.json --check` 全部通过。
+- Go 构建与测试（Go `1.26.12`）：
+  - `go build ./...` 与 `go test ./... -run '^$' -count=1`：全部包编译通过（先完成前端构建，无 `web/dist` 竞态）。
+  - `go test ./controller -run '^TestSub2API' -v -count=1`：`12/12` 通过（`2.583s`，含 `TestSub2APIBalanceValidationConcurrencyTimeoutAndLedgerConsistency` 与新增 `TestSub2APIMigrationLogTypeQueryAndStats`）。
+  - `go test ./controller -run 'Test.*Log' -skip 'TestRelayKeepAlive' -count=1`：`PASS`（`7.661s`；跳过既有 `TestRelayKeepAlive*` nil-Redis panic 基线）。
+  - `go test ./model -run 'Test.*(Log|Sub2API|Quota|Stat)' -count=1`：`PASS`（`2.887s`）。
+  - `go test ./service -run 'Test.*(Billing|Quota|Log)' -count=1`：`PASS`（`4.789s`）。
+  - `go test . -count=1`：`PASS`（`0.860s`）。
+- 真实三库验证（独立临时程序，仅连本地 SQLite 及 OrbStack 临时 Docker 容器，MySQL 与 PostgreSQL 使用独立主库与日志库；双次 `model.InitDB()`/`model.InitLogDB()` 验证幂等性，验证迁移扣款、幂等重放不重复写日志、`LogTypeConsume` 总数 `2`、`LogTypeTopup` 总数 `0`、`SumUsedQuota == 12345` 不被污染以及 `LogConsumeEnabled = false` 仍落盘第 3 条消费日志；测毕已清理全部临时容器与 `.db` 文件）：
+  - SQLite `3.50.4`：`DB_CHECK_OK engine=sqlite version=3.50.4 consume_total=3 topup_total=0 sum_quota=12345 user_quota=8000000`。
+  - MySQL `8.4.13`：`DB_CHECK_OK engine=mysql version=8.4.13 consume_total=3 topup_total=0 sum_quota=12345 user_quota=8000000`。
+  - PostgreSQL `18.7`：`DB_CHECK_OK engine=postgres version=18.7 consume_total=3 topup_total=0 sum_quota=12345 user_quota=8000000`。
+- 前端校验与构建：
+  - `bun run i18n:sync`：7 个语种各 `8000` 键，全部 `missingCount: 0`、`extrasCount: 0`，未翻译计数与基线一致（`ja: 5`、`ru: 7`、`zh: 3`，其余 `0`），7 份 locale JSON 无 diff，已还原 `_reports/` 并删除 `_sync-report.json`。8 个迁移 UI 键在 7 语种中均存在。
+  - `bunx oxlint -c .oxlintrc.json`（11 个变更文件）：`6 warnings`、`1 error`，均为 `HEAD` 既有基线（`mobile-card.test.tsx:72` `react(incompatible-library)` `useReactTable()`，以及 `common-logs-columns.tsx` 6 处既有未使用导入）。
+  - `bun check -b`：总计 `103` 条既有 TS 诊断（与 `v1.1.229` 基线一致），其中 `src/features/usage-logs/` 含 7 条既有错误（`quota-adjustment.test.tsx`、`reject-reason.test.tsx`、`export.test.ts:25` 缺 `request_ip` 与 `common-logs-columns.tsx` 4 条既有未使用导入）；无新增错误。
+  - 定向 Vitest（4 个受影响测试文件）：`4/4` 文件、`78/78` 用例全部通过（`export.test.ts` `7`、`cost-display.test.tsx` `16`、`mobile-card.test.tsx` `17`、`detail-preview.test.tsx` `38`）。
+  - 扩展 Vitest `src/features/usage-logs src/i18n`：`27/30` 文件、`497/512` 用例通过；3 个未改动文件失败均属既有基线（`audit/__tests__/viewer.test.tsx` 12 例 `getPageNumbers is not a function`、`log-type-filter.test.tsx` 1 例 `constants.ts` 重复 `System` 标签、`mobile-filter.test.tsx` 2 例 `本月` 预设标签断言）。
+  - 生产构建：`cd web && DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION=v1.1.232 bun run build` 通过（总计 `69069.0 kB`，gzip `21492.9 kB`）；注：`web/rsbuild.config.ts` 未通过 `source.define` 注入 `import.meta.env.VITE_REACT_APP_VERSION`，与 `v1.1.231` 既有行为一致，因此 `dist/` 中不含字面量 `v1.1.232` 字符串。
+
+#### 发布与工作流
+
+- 版本：`v1.1.232`（在合并记录提交之后通过 `chore(release): bump version to v1.1.232` 更新 `VERSION`）
+- 标签：`v1.1.232`（轻量 tag，打在版本提交上）
+- 监测中，待工作流结束后补记各平台最终结果。
