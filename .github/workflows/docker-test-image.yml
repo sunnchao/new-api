@@ -229,6 +229,7 @@ jobs:
           GHCR_ARM64: ${{ needs.build_arm64.outputs.ghcr_digest }}
         run: |
           docker buildx imagetools create \
+            --annotation "index:org.opencontainers.image.revision=${GITHUB_SHA}" \
             -t ghcr.io/sunnchao/new-api:test-latest \
             "ghcr.io/sunnchao/new-api@${GHCR_AMD64}" \
             "ghcr.io/sunnchao/new-api@${GHCR_ARM64}"
@@ -240,6 +241,7 @@ jobs:
           DH_ARM64: ${{ needs.build_arm64.outputs.dockerhub_digest }}
         run: |
           docker buildx imagetools create \
+            --annotation "index:org.opencontainers.image.revision=${GITHUB_SHA}" \
             -t "${DOCKERHUB_USERNAME}/new-api:test-latest" \
             "${DOCKERHUB_USERNAME}/new-api@${DH_AMD64}" \
             "${DOCKERHUB_USERNAME}/new-api@${DH_ARM64}"
