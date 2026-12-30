@@ -1206,6 +1206,15 @@
 
 #### 发布与工作流
 
-- 版本：`v1.1.232`（在合并记录提交之后通过 `chore(release): bump version to v1.1.232` 更新 `VERSION`）
-- 标签：`v1.1.232`（轻量 tag，打在版本提交上）
-- 监测中，待工作流结束后补记各平台最终结果。
+- 版本：`v1.1.232`（在合并记录提交 `306898f5c9776636200d427e2763f98136f26297` 之后通过 `chore(release): bump version to v1.1.232` 更新 `VERSION`）
+- 标签：`v1.1.232`（轻量 tag，打在版本提交 `9ffe490c5adda2f5135898cd263bbc40fc964478` 上）
+- 推送：`main_sunnchao` 分支与 `v1.1.232` tag（`9ffe490c5`）推送至 `origin`
+- 工作流监测（tag 触发）：
+  - `Publish Docker image (Multi-arch)` — run `52745487562`（https://github.com/sunnchao/new-api/actions/runs/52745487562）：整体 `success`（总耗时 `7m03s`；`Build & push (amd64) [native]` job `163249065405` `6m35s`、`Build & push (arm64) [native]` job `163249065885` `5m43s`、`Create multi-arch manifests (Docker Hub)` job `163252690462` `0m14s` 均一次性成功）。
+    - 独立核验 `ghcr.io/sunnchao/new-api` 与 `docker.io/sunchaowang/new-api` 的 `:v1.1.232` 与 `:latest`，4 个引用均一致：
+      - OCI Index digest：`sha256:2cac2de41e4d1793adbd5b543767b406f639f91ad01ab3956e099dcc75458458`
+      - `linux/amd64` manifest digest：`sha256:b6a3da2e0b091fe17d511514de227061d49b3dc8f1a778e2a5b584ab314164b9`
+      - `linux/arm64` manifest digest：`sha256:76a764abedd0d0345d1c012d8ffd28dadfa34d70422bff3082356dd683ae1ae6`
+      - 4 个引用双架构标签均为 `org.opencontainers.image.version=v1.1.232`、`org.opencontainers.image.revision=9ffe490c5adda2f5135898cd263bbc40fc964478`。
+  - `Release (Linux, macOS, Windows)` — run `52745487427`（https://github.com/sunnchao/new-api/actions/runs/52745487427）：部分成功（整体 `failure`，总耗时 `15m02s`）。`Linux Release`（job `163249064968`，`4m27s`，含 amd64 无 AVX 启动校验与 arm64）与 `Windows Release`（job `163249065498`，`6m53s`）均一次性成功并发布至 `v1.1.232` Release（https://github.com/sunnchao/new-api/releases/tag/v1.1.232，发布于 `2026-12-30T12:04:50Z`，含 6 个附件：`new-api-v1.1.232`、`new-api-arm64-v1.1.232`、`new-api-v1.1.232.exe`、`checksums-linux.txt`、`checksums-windows.txt` 与 `THIRD-PARTY-LICENSES.md`）；`macOS Release`（job `163249065266`）因 GitHub 托管 macOS arm64 runner 容量不足未分配到机器（`steps: 0`，`12:00:21Z -> 12:15:22Z`，满 `15m01s` 后 `cancelled`，报错 `The job was not acquired by Runner of type hosted even after multiple attempts`，附注 `Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.`），待容量恢复后可执行 `gh run rerun 52745487427 -R sunnchao/new-api --failed` 补齐 macOS 产物。
+  - `Build Electron App` — run `52745487557`（https://github.com/sunnchao/new-api/actions/runs/52745487557）：整体 `success`（总耗时 `7m48s`；`build (windows-latest)` job `163249065485` `7m30s`，已生成 workflow artifact `windows-build`，ID `18238936580`、`277530165` bytes、`sha256:de228d373c5d3abb89ad2ef4d5eccdc95a99881693481c20c094e0be1ada30f2`；`release` job `163253141033` `0m10s`，日志显示 `Pattern 'windows-build/*' does not match any files`，产物仅保留在 Actions artifact 中，未出现在 GitHub Release 的 6 个附件列表中，与 `v1.1.230`/`v1.1.231` 既有行为一致）。
