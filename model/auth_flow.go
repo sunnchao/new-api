@@ -62,13 +62,14 @@ func (AuthFlow) TableName() string {
 }
 
 type AuthFlowCreate struct {
-	Purpose   string
-	Provider  string
-	Intent    string
-	UserId    int
-	SessionId string
-	Payload   string
-	ExpiresAt time.Time
+	Purpose     string
+	Provider    string
+	Intent      string
+	UserId      int
+	SessionId   string
+	Payload     string
+	ExpiresAt   time.Time
+	TokenPrefix string
 }
 
 type AuthFlowMatch struct {
@@ -157,7 +158,7 @@ func createAuthFlowWithTx(tx *gorm.DB, input AuthFlowCreate) (string, *AuthFlow,
 	if _, err := rand.Read(random); err != nil {
 		return "", nil, fmt.Errorf("generate auth flow token: %w", err)
 	}
-	token := base64.RawURLEncoding.EncodeToString(random)
+	token := input.TokenPrefix + base64.RawURLEncoding.EncodeToString(random)
 	flow := &AuthFlow{
 		TokenHash: authFlowTokenHash(token),
 		Purpose:   input.Purpose,

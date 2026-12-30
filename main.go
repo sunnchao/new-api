@@ -172,6 +172,7 @@ func main() {
 	service.RegisterSyncTopic(model.SyncTopicAuthz, func(context.Context) error { return authz.ReloadPolicy() })
 	service.RegisterSyncTopic(model.SyncTopicPlugins, controller.SyncTaskPluginsOnceContext)
 	service.RegisterSyncTopic(model.SyncTopicOAuthProviders, func(context.Context) error { return oauth.LoadCustomProviders() })
+	service.RegisterSyncTopic(model.SyncTopicSub2APIOAuth, func(context.Context) error { return model.ReloadSub2APIOAuthCache() })
 	service.RegisterSyncTopic(model.SyncTopicModels, func(context.Context) error {
 		model.RefreshPricing()
 		return nil
@@ -564,6 +565,11 @@ func InitResources() error {
 		// Don't return error, custom OAuth is not critical
 		// The node sync loads them again on its first tick.
 		service.SyncTopicLoadFailed(model.SyncTopicOAuthProviders, err)
+	}
+
+	if err = model.ReloadSub2APIOAuthCache(); err != nil {
+		common.SysError(common.LogText("failed to load Sub2API OAuth apps: %s", err.Error()))
+		service.SyncTopicLoadFailed(model.SyncTopicSub2APIOAuth, err)
 	}
 
 	service.StartAuthArtifactCleanup()

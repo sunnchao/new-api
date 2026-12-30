@@ -153,3 +153,27 @@ it('does not show the consent dialog or spend its request when embedded', () => 
   expect(get).not.toHaveBeenCalled()
   expect(post).not.toHaveBeenCalled()
 })
+
+it('shows scope checklist and warning for balance_migrate intent', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      app_name: 'Sub2API Prod',
+      username: 'alice',
+      client_origin: callbackOrigin,
+      target_origin: callbackOrigin,
+      intent: 'balance_migrate',
+      grant_category: 'balance',
+      requested_scopes: ['profile', 'balance:read', 'balance:migrate'],
+      existing_granted_scopes: ['profile'],
+      csrf_token: 'csrf-mig',
+    },
+  })
+  renderConsent()
+
+  expect(
+    await screen.findByText('Allow Sub2API Prod to migrate alice balance?')
+  ).toBeVisible()
+  expect(screen.getByText('Balance migration permission')).toBeVisible()
+  expect(screen.getByText('Already granted')).toBeVisible()
+  expect(screen.getAllByText('New')).toHaveLength(2)
+})
