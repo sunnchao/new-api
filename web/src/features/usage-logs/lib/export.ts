@@ -19,7 +19,13 @@ For commercial licensing, please contact support@quantumnous.com
 import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
 
 import type { UsageLog } from '../data/schema'
-import { logTokenName, parseLogOther, renderLogContent } from './format'
+import {
+  getDisplayLogQuota,
+  isBalanceMigrationLog,
+  logTokenName,
+  parseLogOther,
+  renderLogContent,
+} from './format'
 import {
   getLogTypeConfig,
   isDisplayableLogType,
@@ -61,7 +67,8 @@ export function getLogCsvRow(
   t: Translate
 ): string[] {
   const other = parseLogOther(log.other ?? '')
-  const usage = isDisplayableLogType(log.type)
+  const balanceMigration = isBalanceMigrationLog(other)
+  const usage = isDisplayableLogType(log.type) && !balanceMigration
   const cacheWrite =
     (other?.cache_creation_tokens_5m ?? 0) +
       (other?.cache_creation_tokens_1h ?? 0) ||
@@ -86,8 +93,12 @@ export function getLogCsvRow(
     usage ? String(log.completion_tokens ?? 0) : '',
     usage ? String(other?.cache_tokens ?? 0) : '',
     usage ? String(cacheWrite) : '',
-    usage ? formatLogQuota(log.quota ?? 0) : '',
-    isTimingLogType(log.type) ? `${log.use_time ?? 0}s` : '',
+    usage || balanceMigration
+      ? formatLogQuota(getDisplayLogQuota(log.quota ?? 0, other))
+      : '',
+    isTimingLogType(log.type) && !balanceMigration
+      ? `${log.use_time ?? 0}s`
+      : '',
     log.ip ?? '',
     log.request_id ?? '',
     renderLogContent(other, t) ?? log.content ?? '',

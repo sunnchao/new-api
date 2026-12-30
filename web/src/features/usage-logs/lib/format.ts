@@ -102,6 +102,39 @@ export function isViolationFeeLog(other: LogOtherData | null): boolean {
   )
 }
 
+/**
+ * Check if the log records a Sub2API balance migration rather than an API call.
+ */
+export function isBalanceMigrationLog(
+  other: LogOtherData | null | undefined
+): boolean {
+  return Boolean(other?.migration_id)
+}
+
+/**
+ * Return the quota amount to display for a log row. Subscription logs show
+ * their subscription deduction, and balance migration logs keep `logs.quota`
+ * at 0 to avoid polluting API usage statistics while storing the transferred
+ * amount under `other.amount_quota`.
+ */
+export function getDisplayLogQuota(
+  quota: number,
+  other: LogOtherData | null | undefined
+): number {
+  if (other?.billing_source === 'subscription') {
+    return other.subscription_consumed ?? quota
+  }
+  if (
+    isBalanceMigrationLog(other) &&
+    quota === 0 &&
+    typeof other?.amount_quota === 'number' &&
+    Number.isFinite(other.amount_quota)
+  ) {
+    return other.amount_quota
+  }
+  return quota
+}
+
 function isPositiveFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
 }

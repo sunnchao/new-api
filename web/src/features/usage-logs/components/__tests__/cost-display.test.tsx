@@ -115,7 +115,9 @@ describe('log cost display', () => {
 
     expect(screen.getByText('$0.025')).toBeVisible()
     expect(screen.getByRole('img', { name: 'Subscription' })).toBeVisible()
-    expect(screen.queryByRole('img', { name: 'Wallet' })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('img', { name: 'Wallet' })
+    ).not.toBeInTheDocument()
   })
 
   test('keeps legacy cost visible without inventing a funding source', () => {
@@ -210,6 +212,22 @@ describe('log cost display', () => {
     })
     expect(marker).toHaveAttribute('data-tool-surcharge-indicator', 'true')
     expect(marker).toHaveAttribute('tabindex', '0')
+  })
+
+  test('shows migrated quota from other.amount_quota without funding source markers', () => {
+    renderCost({
+      quota: 0,
+      other: { migration_id: 's2a_mig_1', amount_quota: 2_000_000 },
+      showBillingSource: true,
+    })
+
+    expect(screen.getByText('$4')).toBeVisible()
+    expect(
+      screen.queryByRole('img', { name: 'Wallet' })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('img', { name: 'Subscription' })
+    ).not.toBeInTheDocument()
   })
 
   test('shows subscription cost and source alongside the legacy surcharge marker', () => {

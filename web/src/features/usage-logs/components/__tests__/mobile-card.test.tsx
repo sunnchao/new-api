@@ -24,7 +24,13 @@ import {
 } from '@tanstack/react-table'
 import { render, screen, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
+
+import { api } from '@/lib/api'
+import {
+  DEFAULT_CURRENCY_CONFIG,
+  useSystemConfigStore,
+} from '@/stores/system-config-store'
 
 import { usageLogSchema, type UsageLog } from '../../data/schema'
 import { useCommonLogsColumns } from '../columns/common-logs-columns'
@@ -84,12 +90,12 @@ function Fixture(props: {
 }
 
 function renderLogs(props: Parameters<typeof Fixture>[0] = {}) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  client.setQueryData(['status'], {}, { updatedAt: Date.now() + 60_000 })
   return render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
+    <QueryClientProvider client={client}>
       <UsageLogsProvider>
         <Fixture {...props} />
       </UsageLogsProvider>
@@ -353,4 +359,55 @@ it('labels a no-output upstream failure apart from other errors', () => {
   })
   expect(screen.getAllByText('Error')).toHaveLength(1)
   expect(screen.getAllByText('No-output failure')).toHaveLength(1)
+})
+
+it('renders balance migration consume logs without empty model, channel #0, or timing metadata', () => {
+  const previousConfig = useSystemConfigStore.getState().config
+  onTestFinished(() =>
+    useSystemConfigStore.getState().setConfig(previousConfig)
+  )
+  useSystemConfigStore
+    .getState()
+    .setConfig({ currency: { ...DEFAULT_CURRENCY_CONFIG } })
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: {} },
+  } as never)
+  const migrationLog = usageLogSchema.parse({
+    id: 21,
+    user_id: 2,
+    created_at: 1788840000,
+    type: 2,
+    content:
+      'Balance migrated to Sub2API Prod (sub_user_42): 2000000 (4.000000 USD), migration ID s2a_mig_demo',
+    username: 'production-admin',
+    token_name: '',
+    model_name: '',
+    channel: 0,
+    channel_name: '',
+    token_id: 0,
+    group: '',
+    quota: 0,
+    use_time: 0,
+    is_stream: false,
+    prompt_tokens: 0,
+    completion_tokens: 0,
+    other: JSON.stringify({
+      migration_id: 's2a_mig_demo',
+      app_name: 'Sub2API Prod',
+      target_account_id: 'sub_user_42',
+      amount_quota: 2_000_000,
+      amount_usd: '4.000000',
+    }),
+  })
+  renderLogs({ logs: [migrationLog] })
+  expect(screen.getByText('Consume')).toBeVisible()
+  expect(screen.getByText('$4')).toBeVisible()
+  expect(screen.getByText('production-admin')).toBeVisible()
+  expect(screen.getByText(/Balance migrated to Sub2API Prod/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: /#0/ })).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: /^Model:/ })
+  ).not.toBeInTheDocument()
+  expect(screen.queryByText('Non-stream')).not.toBeInTheDocument()
+  expect(screen.queryByText('Duration')).not.toBeInTheDocument()
 })
