@@ -996,3 +996,67 @@
 - Docker 工作流为 `success`。amd64（job `162983989442`，5m07s）、arm64（job `162983989814`，6m19s）与双仓库多架构清单（job `162986747559`，14s）均一次成功。[Publish Docker image #52665508886](https://github.com/sunnchao/new-api/actions/runs/52665508886)
   - 使用 `docker buildx imagetools inspect` 核验 `ghcr.io/sunnchao/new-api` 和 `sunchaowang/new-api` 的 `latest` 与 `v1.1.229`，四个引用的索引摘要均为 `sha256:fb5841ba12d96220a49f1ee94b0153c0bd8f1f4ef149c9a48ee26c8bddc9dec2`。
   - `linux/amd64` 清单为 `sha256:3460ad2763212f04490f768482d6ef0611fceb409723356fac43cbd6806b5958`，`linux/arm64` 清单为 `sha256:2ab0ead7e3ad10ba219da339b4dd62d4594264b3feb8252baa94f7e9c02d4b4b`。四个引用的两种架构均标注 `org.opencontainers.image.revision=69f822b297b4263086a30c76a7665d3d280b4ed7` 与 `org.opencontainers.image.version=v1.1.229`。
+
+### 2026-12-30 — 合并 upstream/main 到 main_sunnchao（版本 v1.1.230）
+
+#### 基本轨迹
+
+- 合并提交：`fb747a2a5` — `Merge upstream/main into main_sunnchao`
+- 合并前本地 HEAD：`a44428e69`（`docs: record v1.1.229 workflow results in merge SOP`）
+- 上游 HEAD：`2bd23b463`（`fix(relaykit): preserve numbers in buffered Responses to Claude tool arguments (#8743)`）
+- merge-base：`06d1b71de`
+- 上一次上游同步：`8cde13f0c`（将 `06d1b71de` 合入本地 `8fa05ffa7`）
+- 合并前本地独有提交（自上次上游同步以来）：
+  - `92d7625b8` `docs: record v1.1.228 upstream merge in merge SOP`
+  - `2f1080f4b` `chore(release): bump version to v1.1.228`
+  - `f39f0a267` `docs: record v1.1.228 workflow results in merge SOP`
+  - `69f66a2d0` `feat(auth): add Sub2API one-click SSO`
+  - `251157cf6` `feat(auth): add Sub2API OAuth app management, one-click pairing, and atomic balance migration`
+  - `9c6d909ab` `fix(auth): sync Sub2API OAuth cache immediately via Redis and recheck idempotency under row lock`
+  - `07cf26c51` `Merge sunnchao/chirou-oauth-balance-migration into main_sunnchao`
+  - `bd3156b4d` `docs: record v1.1.229 Chirou OAuth and balance migration merge in merge SOP`
+  - `69f822b29` `chore(release): bump version to v1.1.229`
+  - `a44428e69` `docs: record v1.1.229 workflow results in merge SOP`
+- 上游新增提交：3 个，涉及 8 个文件，`+99 / -2`
+- 合并提交相对本地第一父提交：8 个文件，`+99 / -2`
+- 上游最新 Tag / Release：仍为 `v1.0.0-rc.53`（发布于 `2026-12-17T16:10:30Z`，无新 Tag / Release）
+
+#### 上游提交清单（`06d1b71de..2bd23b463`）
+
+- `c45110eb2` fix(dto): report openai-video for advanced-custom /v1/videos routes (#8624)
+- `721a431f2` fix(relaykit): 避免在工具调用增量中补入空类型 (#8871)
+- `2bd23b463` fix(relaykit): preserve numbers in buffered Responses to Claude tool arguments (#8743)
+
+#### 冲突文件与解决方案
+
+- 本次合并无冲突文件（0 个冲突）；`relaykit/dto/channel_settings.go` 与 `relaykit/dto/openai_response.go` 自动合并通过，上游改动位置与本地定制互不重叠。
+
+#### 合并复核说明
+
+- 本次合并无新增或删除本地特性，未涉及前端、i18n、认证、计费、插件或数据库 schema/SQL 变更。
+- 复核两个自动合并重叠文件：
+  - `relaykit/dto/channel_settings.go`：完整保留本地 `PassThroughHeaderEnabled`（第 21 行），并合入上游 `advancedCustomEndpointPathOpenAIVideos = "/v1/videos"` 与对应 `types.EndpointTypeOpenAIVideo` 分支。
+  - `relaykit/dto/openai_response.go`：完整保留本地 `GetOpenAIError` 中的 `err["status"]` 解析（第 768 行），并合入上游 `ToolCallResponse.Type` 的 `json:"type,omitempty"`。
+- 上游变更摘要：
+  - `#8624`：高级自定义渠道 `/v1/videos` 路由在 `SupportedEndpointTypesForModel` 中正确报告 `openai-video`（附 `TestAdvancedCustomVideoRouteReportsOpenAIVideoEndpoint`）。
+  - `#8871`：`ToolCallResponse.Type` 添加 `omitempty`，避免流式工具调用增量补入空 `type` 字段（附 `TestHandleStreamFormatPreservesToolCallDeltas`）。
+  - `#8743`：`kitutil` 新增 `UnmarshalUseNumber`（要求单个合法 JSON 文档，兼容无损解码回退标准 `json.Decoder.UseNumber()`），`oai_responses.responsesArgumentsToClaudeInput` 改用该方法保留缓冲 Responses 转 Claude 工具参数中的大整数与高精度小数（附 `TestUnmarshalUseNumberRequiresOneDocument` 与 `TestConvertResponsePreservesClaudeToolInputNumbers`）。
+- 全量变更清单可用 `git diff --name-status a44428e69 fb747a2a5` 追溯。
+
+#### 验证结果
+
+- 格式与空白：`gofmt -l`（8 个变更 `.go` 文件）与 `git diff --cached --check` 均通过（空输出，无格式/空白错误、无冲突标记）。
+- 独立模块 `relaykit/`：`cd relaykit && GOWORK=off go build ./... && GOWORK=off go test ./... -count=1` 全部通过（`dto` `2.097s`、`match` `2.070s`、`relayconvert` `2.325s`、`convmeta` `2.053s`、`claude_messages` `2.053s`、`gemini_chat` `2.069s`、`oai_chat` `2.122s`、`oai_responses` `1.720s`、`shared/claude` `1.696s`、`toolconv` `1.315s`、`kitutil` `0.568s`、`reasoning` `0.568s`、`types` `0.570s`）。
+- 根模块编译：`go build ./... && go test ./... -run '^$' -count=1` 全部包编译通过（复用已有 `web/dist/index.html`）。
+- 定向与包测试（均退出码 0）：
+  - `go test ./relay/channel/openai -run 'TestHandleStreamFormatPreservesToolCallDeltas|TestOaiStreamHandler' -v -count=1`：`PASS`（`1.003s`，含 `TestHandleStreamFormatPreservesToolCallDeltas/force_format` 与 `thinking_to_content`）。
+  - `go test ./relay/channel/openai ./relay/channel/claude ./relay/channel/gemini ./relay/channel/ollama ./common -count=1`：`PASS`（`openai` `0.992s`、`claude` `0.868s`、`gemini` `0.864s`、`ollama` `0.870s`、`common` `1.438s`）。
+  - `go test ./service -run 'TestResponseConverterFacades|TestStreamResponseConverterFacades|TestRequestConverterFacade|Test.*Convert' -count=1`：`PASS`（`0.892s`）。
+  - `go test . -count=1`：`PASS`（`0.893s`）。
+- 工作区检查：无未跟踪测试残留文件。
+
+#### 发布与工作流
+
+- 版本：`v1.1.230`（在合并记录提交之后通过 `chore(release): bump version to v1.1.230` 更新 `VERSION`）
+- 标签：`v1.1.230`（轻量 tag，打在版本提交上）
+- 推送：待推送至 `origin` 后补记工作流监测结果。
