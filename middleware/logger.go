@@ -36,6 +36,7 @@ func SetUpLogger(server *gin.Engine) {
 			// Redact the log value only; the handler still needs the original query.
 			if strings.HasPrefix(path, "/api/oauth/") || strings.HasPrefix(path, "/oauth/") ||
 				strings.HasPrefix(path, "/api/sso/") || strings.HasPrefix(path, "/sso/") ||
+				strings.HasPrefix(path, "/api/sub2api-oauth/") ||
 				param.Request.URL.Path == "/sign-in" || strings.HasPrefix(path, "/api/user/login") {
 				path, _, _ = strings.Cut(path, "?")
 			} else if param.Request.URL.RawQuery != "" {

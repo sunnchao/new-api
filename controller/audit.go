@@ -73,6 +73,21 @@ var auditContentTemplates = map[string]string{
 	"subscription.plan_reset":       "Reset active subscriptions for plan ${plan_id}",
 	"subscription.user_plan_reset":  "Reset active plan ${plan_id} subscriptions for user ${target_user_id}",
 	"subscription.user_quota_reset": "Administrator reset the quota of subscription plan ${plan_title} (ID: ${plan_id})",
+
+	"sub2api.settings_update":     "Updated Sub2API OAuth settings",
+	"sub2api.app_create":          "Created Sub2API OAuth app ${app_name} (ID: ${app_id}, mode: ${mode})",
+	"sub2api.app_update":          "Updated Sub2API OAuth app ${app_name} (ID: ${app_id})",
+	"sub2api.app_status":          "Changed Sub2API OAuth app ${app_name} (ID: ${app_id}) enabled=${enabled}",
+	"sub2api.app_reset_secret":    "Reset secret for Sub2API OAuth app ${app_name} (ID: ${app_id})",
+	"sub2api.app_delete":          "Deleted Sub2API OAuth app ${app_name} (ID: ${app_id})",
+	"sub2api.pairing_create":      "Created pairing code for Sub2API OAuth app ${app_name} (ID: ${app_id})",
+	"sub2api.pairing_exchange":    "Exchanged pairing code for Sub2API OAuth app ${app_name} (ID: ${app_id})",
+	"sub2api.grant_issue":         "Issued Sub2API OAuth grant ${grant_id} (${grant_category}) for app ${app_name} (ID: ${app_id})",
+	"sub2api.grant_revoke":        "Revoked Sub2API OAuth grant ${grant_id}",
+	"sub2api.grant_revoke_client": "Client revoked Sub2API OAuth grant ${grant_id} for app ${app_name} (ID: ${app_id})",
+	"sub2api.grant_revoke_all":    "Revoked ${count} Sub2API OAuth grants for app ID ${app_id}",
+	"sub2api.grant_revoke_self":   "User revoked own Sub2API OAuth grant ${grant_id}",
+	"sub2api.balance_migrate":     "Migrated balance ${amount_quota} quota (${amount_usd} USD) via Sub2API app ${app_name} (ID: ${app_id}, migration: ${migration_id})",
 }
 
 func recordPasskeyDomainAudit(c *gin.Context, change *model.PasskeyDomainChange, confirmed bool, err error) {

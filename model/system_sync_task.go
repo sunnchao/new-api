@@ -20,6 +20,7 @@ const (
 	SyncTopicOAuthProviders    = "oauth_providers"
 	SyncTopicModels            = "models"
 	SyncTopicSubscriptionPlans = "subscription_plans"
+	SyncTopicSub2APIOAuth      = "sub2api_oauth"
 )
 
 // syncTaskTypePrefix starts the type of every sync task; the topic follows.
