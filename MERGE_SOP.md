@@ -953,3 +953,46 @@
   - `Release (Linux, macOS, Windows)` — run `52314463826`（https://github.com/sunnchao/new-api/actions/runs/52314463826）：部分成功（整体 `failure`）。`Linux Release`（job `161793024004`，4m15s，含 amd64 无 AVX 启动校验、arm64、checksums 与 `THIRD-PARTY-LICENSES.md`）与 `Windows Release`（job `161793023917`，6m42s）均一次性成功并已发布至 `v1.1.228` Release（https://github.com/sunnchao/new-api/releases/tag/v1.1.228，含 `new-api-v1.1.228`、`new-api-arm64-v1.1.228`、`new-api-v1.1.228.exe`、`checksums-linux.txt`、`checksums-windows.txt` 与 `THIRD-PARTY-LICENSES.md`）；`macOS Release`（job `161793023450`）因 GitHub 托管 macOS arm64 runner 容量不足未分配到机器（`steps: 0`，于 `2026-12-28T14:38:26Z` 满 15m01s 后 `cancelled`，报错 `The job was not acquired by Runner of type hosted even after multiple attempts`，附注 `Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.`），待 GitHub runner 容量恢复后可执行 `gh run rerun 52314463826 -R sunnchao/new-api --failed` 补齐 macOS 产物。
   - `Publish Docker image (Multi-arch)` — run `52314463799`（https://github.com/sunnchao/new-api/actions/runs/52314463799）：一次性全部成功（arm64 job `161793023455` 6m14s、amd64 job `161793023730` 7m07s 镜像构建推送与 Docker Hub / GHCR 多架构 manifest job `161797461984` 0m26s 均成功）。
   - `Build Electron App` — run `52314463828`（https://github.com/sunnchao/new-api/actions/runs/52314463828）：整体 `success`（`build (windows-latest)` job `161793024106`，7m02s，已生成 workflow artifact `windows-build`，ID `18056414579`、277253886 bytes；`release` job `161797355225`，0m08s；产物目前仅保留在 Actions artifact 中，未出现在 GitHub Release 的 6 个附件列表中）。
+
+### 2026-12-30 — 合并 Chirou OAuth 与余额迁移到 main_sunnchao（版本 v1.1.229）
+
+#### 基本轨迹
+
+- 合并提交 `07cf26c51e3651131ec35042df464bd78debf22c`，使用 `git merge --no-commit --no-ff sunnchao/chirou-oauth-balance-migration`，冲突 0 个。
+- 合并前 `origin/main_sunnchao` 为 `f39f0a2670d0fab772cbe87c8bd96d3d12fe260f`，本地 HEAD 与 merge-base 同为 `69f66a2d0265037c2ad96c73a3c2f52259b11175`。`git fetch upstream` 后 `upstream/main` 为 `06d1b71dee9c73b632ad6082d982b5d2cea1b4ab`，已在基线内。
+- 特性 HEAD 为 `9c6d909ab94838501c237e88ee4d61b242376d6a`，合并树与它完全一致。相对第一父提交共 41 个文件（+8275 / -112），相对远端生产基线共 51 个文件（+9379 / -36）。与已验证的 `origin/test`（`441b9e12d`）仅差测试专用 `.github/workflows/docker-test-image.yml`。
+
+#### 生产基线后的特性提交
+
+- `69f66a2d0` feat(auth): add Sub2API one-click SSO（合并前的本地提交，随本次发布推送）
+- `251157cf6` feat(auth): add Sub2API OAuth app management, one-click pairing, and atomic balance migration
+- `9c6d909ab` fix(auth): sync Sub2API OAuth cache immediately via Redis and recheck idempotency under row lock
+
+#### 合并复核
+
+- `common/sub2api_sso.go`、`controller/sub2api_*`、`router/` 与 `middleware/` 覆盖 SSO、授权同意、应用配对、权限与审计。`pkg/jsplugin/host.go` 与 `pluginkit/host.go` 预留 `/sso` 路由。旧单客户端登录配置可继续使用。
+- `model/main.go` 注册应用、授权、迁移账本三张表。`model/sub2api_balance.go` 在事务内锁定用户并复查幂等键，按确认金额扣款和写账。`main.go` 接入 OAuth 配置同步。前端授权页、个人安全与应用管理沿用 `ConfirmDialog`、`Dialog`、`CopyButton` 等共享组件。
+- 本轮参考 OWASP [ASVS 5.0.0](https://github.com/OWASP/ASVS/releases/tag/v5.0.0_release) V3.5.1、V7.6.2、V10.4.1–3、V10.4.6、V16.2.5 及 [Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html)、[Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)、[OAuth2](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html)、[CSRF](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)、[MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html)。已测回调地址、PKCE、会话与 CSRF 绑定、MFA、过期、取消、重复兑换拒绝和日志脱敏。V10.4.2 中重放后撤销此前已发令牌的行为未独立验证。
+
+#### 验证结果
+
+- Go `1.26.12`。`gofmt -l` 检查全部 23 个变更 Go 文件、`git diff --cached --check origin/main_sunnchao`、`git diff --check` 通过。`go build ./...`、`go test ./... -run '^$' -count=1` 通过。
+- `go test ./controller -run '^TestSub2API' -v -count=1` 11/11 通过，含配对并发、过期、限流、授权隔离、撤销、超时重试、并发全额扣款和账本一致性。`go test ./controller ./model ./service -run 'Test.*(Sub2API|OAuth|SSO|AuthFlow|AuthSession|UserSession|SecurityProof|AccessToken)' -count=1` 和 `go test . ./common ./middleware ./router ./pkg/jsplugin -count=1` 通过。
+- `pluginkit/` 下 `GOWORK=off go build ./...` 通过。`GOWORK=off go test ./... -count=1` 首轮并行校验时 `TestEngineMemoryLimitIsPerHookCall`、`TestCallTransformResults` 超时，单独复跑整模块通过（2.939s）。
+- 三库实测使用 SQLite `3.50.4`、MySQL `8.4.13`、PostgreSQL `18.7`，每种引擎配置独立日志库。临时验证程序通过 `git archive v1.1.228` 取得上版源码，在上版目录执行 `go build -o $D/v228 $D/boot.go $D/seed.go`，在合并目录执行 `go build -o $D/candidate $D/boot.go $D/current.go`（`$D` 为临时目录）。`python3 $D/matrix.py sqlite`、`python3 $D/matrix.py mysql`、`python3 $D/matrix.py pg` 共 15 阶段通过。每库均执行候选版本新建与重启，上版写入用户、授权流程和日志后升级再重启，均走 `model.InitDB` / `model.InitLogDB`。已检查原数据、索引与唯一约束、一次性配对、并发全额迁移、幂等键冲突、单笔账本与单条迁移日志。
+- `web/` 使用 Bun `1.4.3`，`bun install --frozen-lockfile` 通过，`bun.lock` 摘要一致。变更文件 `bunx oxfmt -c .oxfmtrc.json --check`、`bunx oxlint -c .oxlintrc.json` 通过。`bunx vitest run src/features/auth/sub2api src/features/security/__tests__/sub2api-grants-card.test.tsx src/features/system-settings/auth/sub2api-oauth src/i18n` 5 个文件、17 项全过。`DISABLE_ESLINT_PLUGIN=true VITE_REACT_APP_VERSION=v1.1.229 bun run build` 通过，产物 69044.0 kB，gzip 21564.3 kB。
+- `bun run i18n:sync` 在基线与合并后语言文件的临时副本执行。七语均缺失 0、多余 0，合并后 7 份 JSON 与同步结果相同。逐项校验模块 16 键与新增 96 个全局键的非空值和占位符通过。同步报告提示日语 5 条、俄语 7 条、简中 3 条同英文，较上版仅多俄语的应用名示例 `Sub2API Production`。
+- 已复现的基线问题。`bun check -b` 在 `v1.1.228`、合并前和合并后均返回 41 个文件的相同 103 条诊断。把 Vitest 范围扩至整个 `src/features/security` 时 80/82 通过，`access-tokens-card.test.tsx` 的 2 项 `getPageNumbers is not a function` 在 `v1.1.228` 同样失败。
+
+#### 发布与工作流
+
+- 合并记录提交 `bd3156b4dfcac74ad114205c4aa374884929138c` 后，独立提交 `69f822b297b4263086a30c76a7665d3d280b4ed7` 将 `VERSION` 递增至 `v1.1.229`。已依次推送 `origin/main_sunnchao` 与指向版本提交的轻量标签。正式版于 `2026-12-30T02:50:34Z` 发布，核验时共 8 个附件。[Tag](https://github.com/sunnchao/new-api/tree/v1.1.229) · [Release](https://github.com/sunnchao/new-api/releases/tag/v1.1.229)
+- Release 工作流整体为 `failure`。Linux 和 Windows 成功，macOS 未获分配 runner。[Release #52665508948](https://github.com/sunnchao/new-api/actions/runs/52665508948)
+  - Linux（job `162983990793`，4m22s，含 amd64 无 AVX 启动校验）与 Windows（job `162983990093`，6m30s）已发布 `new-api-v1.1.229`、`new-api-arm64-v1.1.229`、`new-api-v1.1.229.exe`、`checksums-linux.txt`、`checksums-windows.txt` 与 `THIRD-PARTY-LICENSES.md`。下载的三个二进制文件 SHA-256 均与对应清单一致。
+  - macOS（job `162983989747`）从 `02:46:16Z` 排队至 `03:01:17Z`，15m01s 后取消，执行 0 步。GitHub 注明 macOS arm64 托管 runner 容量不足，报错 `The job was not acquired by Runner of type hosted even after multiple attempts`。待容量恢复后执行 `gh run rerun 52665508948 -R sunnchao/new-api --failed` 补齐 `new-api-macos-v1.1.229` 和 `checksums-macos.txt`。[任务记录](https://github.com/sunnchao/new-api/actions/runs/52665508948/job/162983989747)
+- Electron 工作流为 `success`。Windows 构建（job `162983989420`，7m12s）生成 `windows-build`（artifact `18206345657`，SHA-256 `e583f98661650932f6a303e71e70266d78a499ab29fcfaa0103a7c649d2c0c64`）。发布步骤（job `162987102844`，12s）报告 `Pattern 'windows-build/*' does not match any files`，两个 EXE 位于压缩包根目录。核验构建提交及压缩包摘要后，使用 `gh release upload` 原样补传，Release 附件大小和 SHA-256 均与原件一致。[Build Electron App #52665508890](https://github.com/sunnchao/new-api/actions/runs/52665508890)
+  - 便携版 `New-API-App.1.1.229.exe`（138600393 字节），SHA-256 `fad4ee102244d91f58271bffb409c2deb25d30037c2cf36c0b607b1761ff497e`。
+  - 安装版 `New-API-App.Setup.1.1.229.exe`（138843122 字节），SHA-256 `d2f13d828d54e848a24d00e458cf48460e80c7d76eda41310817cc2234fe6d09`。
+- Docker 工作流为 `success`。amd64（job `162983989442`，5m07s）、arm64（job `162983989814`，6m19s）与双仓库多架构清单（job `162986747559`，14s）均一次成功。[Publish Docker image #52665508886](https://github.com/sunnchao/new-api/actions/runs/52665508886)
+  - 使用 `docker buildx imagetools inspect` 核验 `ghcr.io/sunnchao/new-api` 和 `sunchaowang/new-api` 的 `latest` 与 `v1.1.229`，四个引用的索引摘要均为 `sha256:fb5841ba12d96220a49f1ee94b0153c0bd8f1f4ef149c9a48ee26c8bddc9dec2`。
+  - `linux/amd64` 清单为 `sha256:3460ad2763212f04490f768482d6ef0611fceb409723356fac43cbd6806b5958`，`linux/arm64` 清单为 `sha256:2ab0ead7e3ad10ba219da339b4dd62d4594264b3feb8252baa94f7e9c02d4b4b`。四个引用的两种架构均标注 `org.opencontainers.image.revision=69f822b297b4263086a30c76a7665d3d280b4ed7` 与 `org.opencontainers.image.version=v1.1.229`。
