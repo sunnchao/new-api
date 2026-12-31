@@ -14,7 +14,7 @@
 - 推送 tag 后会自动触发以下 GitHub Actions：
   - `Release (Linux, macOS, Windows)`（`.github/workflows/release.yml`）
   - `Publish Docker image (Multi Registries, native amd64+arm64)`（`.github/workflows/docker-build.yml`）
-  - `Build Electron App`（`.github/workflows/electron-build.yml`）
+  - 注：`Build Electron App`（`.github/workflows/electron-build.yml`）与 `electron/` 目录已于 `v1.1.235` 跟随上游 `#8916` 下线。
 - `CI` workflow 仅由 `pull_request` 触发，直接推送分支不会触发 `CI`。
 
 ## 2. 合并标准步骤
@@ -92,7 +92,7 @@
    gh run list --limit 20
    gh run watch <run-id>
    ```
-   重点确认 tag 触发的 Release / Docker / Electron workflow 结果，并记录失败原因与处理。
+   重点确认 tag 触发的 Release / Docker workflow 结果，并记录失败原因与处理。
 
 ## 3. 合并记录
 
@@ -1411,3 +1411,75 @@
       - 4 个引用双架构标签均为 `org.opencontainers.image.version=v1.1.234`、`org.opencontainers.image.revision=c0eb50f0f7063ba4f0213d465f84c6d0192a54e0`。
   - `Release (Linux, macOS, Windows)` — run `52970649706`（https://github.com/sunnchao/new-api/actions/runs/52970649706）：部分成功（整体 `failure`，总耗时 `15m01s`）。`Linux Release`（job `164005512200`，`4m46s`，含 amd64 无 AVX 启动校验与 arm64）与 `Windows Release`（job `164005511670`，`6m23s`）均一次性成功并发布至 `v1.1.234` Release（https://github.com/sunnchao/new-api/releases/tag/v1.1.234，发布于 `2026-12-31T13:15:40Z`，含 6 个附件：`new-api-v1.1.234`、`new-api-arm64-v1.1.234`、`new-api-v1.1.234.exe`、`checksums-linux.txt`、`checksums-windows.txt` 与 `THIRD-PARTY-LICENSES.md`）；`macOS Release`（job `164005511911`）因 GitHub 托管 macOS arm64 runner 容量不足未分配到机器（`steps: 0`，`13:11:02Z -> 13:26:02Z`，满 `15m00s` 后 `cancelled`，报错 `The job was not acquired by Runner of type hosted even after multiple attempts`，附注 `Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.`），待容量恢复后可执行 `gh run rerun 52970649706 -R sunnchao/new-api --failed` 补齐 macOS 产物。
   - `Build Electron App` — run `52970649681`（https://github.com/sunnchao/new-api/actions/runs/52970649681）：整体 `success`（总耗时 `7m48s`；`build (windows-latest)` job `164005511928` `7m30s`，已生成 workflow artifact `windows-build`，ID `18332916744`、`277690959` bytes、`sha256:d1e79f81595a0deb4eb8b24d660d5ce75aa249b8a85f14c606e16433fee10a41`；`release` job `164009122491` `0m14s`，日志显示 `Pattern 'windows-build/*' does not match any files`，产物仅保留在 Actions artifact 中，未出现在 GitHub Release 的 6 个附件列表中，与 `v1.1.230`–`v1.1.233` 既有行为一致）。
+
+### 2027-01-01 — 合并 upstream/main 到 main_sunnchao（版本 v1.1.235）
+
+#### 基本轨迹
+
+- 合并提交：`266fd6aa8`（`266fd6aa852e27d37fcbe6ae23dd1d8b0becabc5`） — `Merge upstream/main into main_sunnchao`
+- 合并前本地 HEAD / `origin/main_sunnchao`：`e4ee94877`（`docs: record v1.1.234 workflow results in merge SOP`）
+- 上游 HEAD：`276da3bd2`（`276da3bd240f31dd90aad57a8f4e18cbc7b13d68`，`feat(dashboard): show usage trends, rankings and input token cache rates (#8922)`）
+- merge-base：`37faadbab`（`37faadbab7d2b6ea75bafe6dea8745b8ca2e112b`）
+- 上一次上游同步：`dcfb9031f`（将 `37faadbab` 合入本地 `d9fc27fca`）
+- 合并前本地独有提交（自上次上游同步以来，first-parent）：
+  - `626a28b80` `docs: record v1.1.234 upstream merge in merge SOP`
+  - `c0eb50f0f` `chore(release): bump version to v1.1.234`
+  - `e4ee94877` `docs: record v1.1.234 workflow results in merge SOP`
+- 上游新增提交：4 个，涉及 214 个文件，`+4933 / -7991`
+- 合并提交相对本地第一父提交：209 个文件，`+4915 / -7965`
+- 上游最新 Tag / Release：`v1.0.0`（指向 `6c4073c55`，`chore(plugins): bump Alibaba to 1.7.0 and Google to 1.2.1 (#8915)`）
+
+#### 上游提交清单（`37faadbab..276da3bd2`）
+
+- `6c4073c55` chore(plugins): bump Alibaba to 1.7.0 and Google to 1.2.1 (#8915)
+- `273d9808c` chore: retire the Electron desktop app (#8916)
+- `cd1e97eb9` chore(web): fix lint and formatting in the web app (#8917)
+- `276da3bd2` feat(dashboard): show usage trends, rankings and input token cache rates (#8922)
+
+#### 冲突文件与解决方案
+
+| 文件 | 解决方案 |
+| --- | --- |
+| `.github/workflows/electron-build.yml` | 修改/删除冲突：经主人确认（item 99）跟随上游 `#8916` 下线 Electron 桌面端，删除该工作流（本地仅在 `v1.1.222` 合并中移除过 6 行 `plugin-sync` job，无其他定制），并同步更新本文档第 1、2 节。 |
+| `electron/package-lock.json` | 修改/删除冲突：经主人确认跟随上游 `#8916` 删除（本地仅在 `af3609ab2` 产生过 `peer: true` 标记变动，无定制依赖）。 |
+| `web/src/components/layout/components/public-navigation.tsx` | 保留本地实现（`key={linkKey}`、推广样式 `PromotionNavContent` / `promotionNavClassName` 与子菜单 `DropdownMenu`）；上游仅将 `key={index}` 改为 `key={link.href}`。 |
+| `web/src/components/layout/components/top-nav.tsx` | 保留本地实现（已采用 `import type { TopNavLink }`，并包含推广导航与子菜单渲染）；上游仅调整 type-only import 与自闭合标签。 |
+| `web/src/features/dashboard/components/models/log-stat-cards.tsx` | 采用上游 `#8922` 重构版本；本地相对 merge-base 仅误增一行重复 `import { toIntlLocale } from '@/i18n/languages'`。 |
+| `web/src/features/subscriptions/constants.ts` | 保留本地实现（已采用 `import type { TFunction }`，并包含 `SUBSCRIPTION_STATUS_LABEL_KEYS`、`ADMIN_SUBSCRIPTION_STATUS_FILTERS`、`BILLING_MODES` 与 `RESET_MODES`）。 |
+
+#### 合并复核与本地修复说明
+
+- 本次合并涉及计费/消费日志分析字段（`service/quota.go`、`service/text_quota.go`、`model/log.go`）、`quota_data` 新增列（`input_tokens`、`cache_rate_read_tokens`）、任务插件版本号（`alibaba` `1.7.0`、`google` `1.2.1`）以及大量前端仪表盘/i18n/安装向导变更，已按门禁完整查阅 `.agents/rules/billing.md`、`pluginkit/v1.md`、`web/AGENTS.md` 与 `.agents/skills/{i18n-translate,shadcn-ui,vercel-react-best-practices}/SKILL.md`。
+- **Electron 下线（`#8916`）核查**：经主人决策跟随上游删除 `electron/` 全部 12 个已跟踪文件与 `.github/workflows/electron-build.yml`，合入 `web/src/features/setup/components/database-step.tsx` 移除桌面桥接与 2 条桌面提示 i18n 键（磁盘上原有的 `electron/node_modules` 仍由 `.gitignore:45:node_modules` 忽略，无未跟踪文件）。
+- **自有定制保留核查**：
+  - `model/topup.go` 中 6 处 `GrantTopupCampaignBonus` 充值加赠钩子完整保留（第 `313`、`378`、`611`、`680`、`737`、`796` 行）。
+  - `CompleteSubscriptionOrder` 全部活跃调用方（`controller/subscription_payment_epay.go`、`controller/topup_creem.go`、`controller/topup_stripe.go`、`controller/topup_waffo_pancake.go`）第 5 参数 `c.ClientIP()` / `callerIp` 完整保留。
+  - `model/log.go` 中本地 `RequestIp` 与 `service/quota.go` / `service/text_quota.go` 本地参数完整保留，仅新增分析专用字段 `PromptExcludesCache` 与 `AnalyticsCacheReadTokens`。
+  - `.gitignore`、`AGENTS.md`、`web/src/routes/_authenticated/chat/$chatId.tsx`、`web/src/features/pricing/components/model-details.tsx`、`web/src/features/rankings/index.tsx` 与 `web/vitest.config.ts` 自动合并均无语义回退。
+- **合并后测试夹具修复**：`model/usedata_flow_test.go` 中上游新增的 `TestDashboardInputTokens` 调用 `gin.CreateTestContext(httptest.NewRecorder())` 时未设置 `ctx.Request`，在本地 `model/log.go:435` 执行 `RequestIp: c.ClientIP()` 时发生 nil 指针 panic；已为该子测试补充 `ctx.Request = httptest.NewRequest("POST", "/v1/chat/completions", nil)`，未改动生产逻辑。
+- **前端自动格式化保护**：验证过程中 `oxfmt --write` 曾将 `web/src/routes/_authenticated/chat/$chatId.tsx` 的导入移至版权头上方并重排 `model-details.tsx` 未改动行，已通过 `git checkout --` 恢复为自动合并原状。
+- **插件版本（`#8915`）**：`plugins/tasks/alibaba/plugin.js` 升至 `1.7.0`，`plugins/tasks/google/plugin.js` 升至 `1.2.1`。
+- **i18n**：7 份 `web/src/i18n/locales/*.json` 均保持同步（各 `8120` 键，相对 `v1.1.234` 的 `8102` 键为上游 `#8922` `+20` 与 `#8916` `-2`）；已还原 `bun run i18n:sync` 生成的 `_reports/` 变更并清理 `_sync-report.json`。
+- 全量变更清单可用 `git diff --name-status e4ee94877 266fd6aa8` 追溯。
+
+#### 验证结果
+
+- 格式与空白：`gofmt -l`（全部变更 `.go` 文件及修复后的 `model/usedata_flow_test.go`）与 `git diff --cached --check` 均通过，全仓无冲突标记、无未跟踪文件；`common/log_text.zh-CN.json` JSON 解析通过；`pluginkit/`、`relaykit/`、`tokenkit/` 本次无变更。
+- 根模块编译与测试（Go `1.26.12`，前端构建先行完成，无 `web/dist` 竞态）：
+  - `go build ./... && go test ./... -run '^$' -count=1`：全部包编译通过。
+  - `go test ./pkg/perf_metrics ./plugins ./service -count=1`：`PASS`（`pkg/perf_metrics` `0.654s`、`plugins` `1.421s`、`service` `1.423s`；含 `TestPerformanceAggregationAndFlush` TTFT 加权与实时/音频缓存统计回归）。
+  - `go test ./model -run 'TestGetFlowQuotaData|TestDashboard|TestLogQuotaData|TestPerfMetric|Test.*TopUp|Test.*Topup|Test.*Campaign|Test.*Subscription' -count=1`：修复 `TestDashboardInputTokens` 请求夹具后 `PASS`（`1.112s`）。
+  - `go test . -count=1`：`PASS`（`0.846s`）。
+- 真实三库验证（针对 `model/usedata.go` `QuotaData` 新增 `input_tokens` 与 `cache_rate_read_tokens` 列；使用临时 OrbStack 容器 `mysql:8.4` 与 `postgres:18-alpine`，测毕已自动删除且 `docker ps -a` 无残留）：
+  - `TestGetFlowQuotaDataUsesQuotaDataRoleSpecificDimensions`：`PASS`（`1.13s`；`sqlite` `0.00s`、`mysql` `8.4.13` `0.78s`、`postgres` `18.7` `0.34s`）。
+  - 从 `v1.1.234` `quota_data` 结构升级 + 新库双次 `AutoMigrate` 幂等性 + 保留既有行与复合索引 + 增量更新/查询（使用 `github.com/glebarez/sqlite`、`gorm.io/driver/mysql`、`gorm.io/driver/postgres`）：
+    - SQLite `3.50.4`：`DB_UPGRADE_OK count=2 quota=600 token_used=380 cache_read=230 input=100 cache_rate_read=40`。
+    - MySQL `8.4.13`：`DB_UPGRADE_OK count=2 quota=600 token_used=380 cache_read=230 input=100 cache_rate_read=40`。
+    - PostgreSQL `18.7`：`DB_UPGRADE_OK count=2 quota=600 token_used=380 cache_read=230 input=100 cache_rate_read=40`。
+- 前端校验与构建：
+  - `bun run i18n:sync`：7 语种均为 `8120` 键，`missingCount: 0`、`extrasCount: 0`，未翻译计数维持基线（`ja: 5`、`ru: 7`、`zh: 3`，其余为 `0`）。
+  - `oxfmt --check` / `oxlint`（4 个冲突解决文件）：0 format issues，0 warnings，0 errors。
+  - 全部 163 个变更 TS/TSX 文件：`oxfmt --check` 仅 `model-details.tsx` 与 `chat/$chatId.tsx` 有上游/基线格式差异（已保留自动合并原状未做无关重排）；`oxlint --quiet` 报告 `1 warning` 与 `8 errors`（均属 `HEAD`/上游未修改行既有基线：`amount-discount-dialog.tsx:86`、`redemptions-columns.tsx:35-36` 两条、`task-logs-filter-bar.tsx:102`、`dashboard-section.tsx:97`、`flow-charts.tsx:277`、`web-preview.tsx:170`、`chat/$chatId.tsx:102`）。
+  - `bun check -b`：`101` 条既有错误（40 个文件），较 `v1.1.229`–`v1.1.234` 基线（`103` 条）减少 2 条。
+  - Vitest（25 个受影响测试套）：`23/25` 文件、`219/221` 用例通过（含 `|forks| charts.test.ts` `29/29`、`database-step.test.tsx` `1/1`、`summary-cards.test.tsx` `2/2`、`common-logs-stats.test.tsx` `2/2`、`summary.test.tsx` `10/10`、`time-filter.test.tsx` `1/1`、`time-range.test.ts` `2/2`、`usage.test.tsx` `7/7`、`flow-tooltip.test.ts` `2/2`、`task-price-display.test.tsx` `35/35`、`cost-display.test.tsx` `16/16`、`settings.test.tsx` `17/17`、`setup-guide.test.tsx` `6/6`、`server-error-notifications.test.ts` `21/21`、`flow.test.ts` `27/27`）。2 处失败均属既有基线：`model-analytics.test.tsx`（`7/8` 通过，1 例触发既有 `TypeError: getPageNumbers is not a function`）与 `group-settings.test.tsx`（`10/11` 通过，单独复跑仍为既有 `Expected 'Updated description', Received 'U'`）。
+  - 生产构建：`cd web && DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION=v1.1.235 bun run build` 通过（`5.02s`，总计 `69174.9 kB`，gzip `21523.5 kB`）。
