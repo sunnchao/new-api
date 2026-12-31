@@ -1483,3 +1483,18 @@
   - `bun check -b`：`101` 条既有错误（40 个文件），较 `v1.1.229`–`v1.1.234` 基线（`103` 条）减少 2 条。
   - Vitest（25 个受影响测试套）：`23/25` 文件、`219/221` 用例通过（含 `|forks| charts.test.ts` `29/29`、`database-step.test.tsx` `1/1`、`summary-cards.test.tsx` `2/2`、`common-logs-stats.test.tsx` `2/2`、`summary.test.tsx` `10/10`、`time-filter.test.tsx` `1/1`、`time-range.test.ts` `2/2`、`usage.test.tsx` `7/7`、`flow-tooltip.test.ts` `2/2`、`task-price-display.test.tsx` `35/35`、`cost-display.test.tsx` `16/16`、`settings.test.tsx` `17/17`、`setup-guide.test.tsx` `6/6`、`server-error-notifications.test.ts` `21/21`、`flow.test.ts` `27/27`）。2 处失败均属既有基线：`model-analytics.test.tsx`（`7/8` 通过，1 例触发既有 `TypeError: getPageNumbers is not a function`）与 `group-settings.test.tsx`（`10/11` 通过，单独复跑仍为既有 `Expected 'Updated description', Received 'U'`）。
   - 生产构建：`cd web && DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION=v1.1.235 bun run build` 通过（`5.02s`，总计 `69174.9 kB`，gzip `21523.5 kB`）。
+
+#### 发布与工作流
+
+- 版本：`v1.1.235`（在合并记录提交 `6c16eaaf1` 之后通过 `chore(release): bump version to v1.1.235` 更新 `VERSION` 并保留末尾换行）
+- 标签：`v1.1.235`（轻量 tag，打在版本提交 `f7a5830fedc6f8823621f60a02c655b69dd6c920` 上）
+- 推送：`main_sunnchao` 分支与 `v1.1.235` tag（`f7a5830fe`）推送至 `origin`
+- 工作流监测（tag 触发；`Build Electron App` 已随 `#8916` 下线，不再触发）：
+  - `Publish Docker image (Multi-arch)` — run `53048532577`（https://github.com/sunnchao/new-api/actions/runs/53048532577）：整体 `success`（`22:28:25Z -> 22:34:57Z`，总耗时 `6m32s`；`Build & push (amd64) [native]` job `164264982564` `5m26s`、`Build & push (arm64) [native]` job `164264982268` `6m07s`、`Create multi-arch manifests (Docker Hub)` job `164267391671` `0m19s` 均一次性成功）。
+    - 独立核验 `ghcr.io/sunnchao/new-api` 与 `docker.io/sunchaowang/new-api` 的 `:v1.1.235` 与 `:latest`，4 个引用均一致：
+      - OCI Index digest：`sha256:555d790ceeb2aaf7c0b441b93a0bce7c93ac0e79d26f5327a6a564138ce82749`
+      - `linux/amd64` manifest digest：`sha256:d9bfa2d77d2666854664ce153c71d3ac2374f5aecd5cb3b1ff0bd43f796209b0`
+      - `linux/arm64` manifest digest：`sha256:d285bf9b13c7614448217700090b80a46d124f4f9be41c7515e3864fb223336e`
+      - 双架构标签均为 `org.opencontainers.image.version=v1.1.235`、`org.opencontainers.image.revision=f7a5830fedc6f8823621f60a02c655b69dd6c920`。
+  - `Release (Linux, macOS, Windows)` — run `53048532595`（https://github.com/sunnchao/new-api/actions/runs/53048532595）：整体 `success`（`22:28:25Z -> 22:35:59Z`，总耗时 `7m34s`；`macOS Release` job `164264982389` `5m05s`、`Linux Release` job `164264982682` `5m41s`（含 amd64 无 AVX 启动校验与 arm64）、`Windows Release` job `164264982702` `7m31s` 均一次性成功）。
+    - Release 页面：https://github.com/sunnchao/new-api/releases/tag/v1.1.235（发布于 `2026-12-31T22:32:56Z`，全部 8 个附件均已上传：`new-api-v1.1.235`、`new-api-arm64-v1.1.235`、`new-api-macos-v1.1.235`、`new-api-v1.1.235.exe`、`checksums-linux.txt`、`checksums-macos.txt`、`checksums-windows.txt` 与 `THIRD-PARTY-LICENSES.md`）。
