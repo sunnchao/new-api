@@ -1218,3 +1218,93 @@
       - 4 个引用双架构标签均为 `org.opencontainers.image.version=v1.1.232`、`org.opencontainers.image.revision=9ffe490c5adda2f5135898cd263bbc40fc964478`。
   - `Release (Linux, macOS, Windows)` — run `52745487427`（https://github.com/sunnchao/new-api/actions/runs/52745487427）：部分成功（整体 `failure`，总耗时 `15m02s`）。`Linux Release`（job `163249064968`，`4m27s`，含 amd64 无 AVX 启动校验与 arm64）与 `Windows Release`（job `163249065498`，`6m53s`）均一次性成功并发布至 `v1.1.232` Release（https://github.com/sunnchao/new-api/releases/tag/v1.1.232，发布于 `2026-12-30T12:04:50Z`，含 6 个附件：`new-api-v1.1.232`、`new-api-arm64-v1.1.232`、`new-api-v1.1.232.exe`、`checksums-linux.txt`、`checksums-windows.txt` 与 `THIRD-PARTY-LICENSES.md`）；`macOS Release`（job `163249065266`）因 GitHub 托管 macOS arm64 runner 容量不足未分配到机器（`steps: 0`，`12:00:21Z -> 12:15:22Z`，满 `15m01s` 后 `cancelled`，报错 `The job was not acquired by Runner of type hosted even after multiple attempts`，附注 `Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.`），待容量恢复后可执行 `gh run rerun 52745487427 -R sunnchao/new-api --failed` 补齐 macOS 产物。
   - `Build Electron App` — run `52745487557`（https://github.com/sunnchao/new-api/actions/runs/52745487557）：整体 `success`（总耗时 `7m48s`；`build (windows-latest)` job `163249065485` `7m30s`，已生成 workflow artifact `windows-build`，ID `18238936580`、`277530165` bytes、`sha256:de228d373c5d3abb89ad2ef4d5eccdc95a99881693481c20c094e0be1ada30f2`；`release` job `163253141033` `0m10s`，日志显示 `Pattern 'windows-build/*' does not match any files`，产物仅保留在 Actions artifact 中，未出现在 GitHub Release 的 6 个附件列表中，与 `v1.1.230`/`v1.1.231` 既有行为一致）。
+
+### 2026-12-31 — 合并 upstream/main 到 main_sunnchao（版本 v1.1.233）
+
+#### 基本轨迹
+
+- 合并提交：`ab77d65da`（`ab77d65da868332b091599f4f85651834ea39986`） — `Merge upstream/main into main_sunnchao`
+- 合并前本地 HEAD / `origin/main_sunnchao`：`7f2cb6824`（`Merge sunnchao/fix-campaign-tier-placeholder (edac2b456) into main_sunnchao`）
+- 上游 HEAD：`ad9c70abc`（`feat(plugin): add OIDC verification, refresh gating, and relay fixes for provider plugins (#8896)`）
+- merge-base：`910718fc6`
+- 上一次上游同步：`20f5e43a2`（将 `910718fc6` 合入本地 `47c022494`）
+- 合并前本地独有提交（自上次上游同步以来，first-parent）：
+  - `fde599cb9` `docs: record v1.1.231 upstream merge in merge SOP`
+  - `225b9b223` `chore(release): bump version to v1.1.231`
+  - `39f355fdc` `docs: record v1.1.231 workflow results in merge SOP`
+  - `3113f5345` `Merge sunnchao/migration-log-consume into main_sunnchao`
+  - `306898f5c` `docs: record v1.1.232 balance migration consume log merge in merge SOP`
+  - `9ffe490c5` `chore(release): bump version to v1.1.232`
+  - `e208feba3` `docs: record v1.1.232 workflow results in merge SOP`
+  - `859a93bec` `Merge sunnchao/topup-campaign-sub-analysis into main_sunnchao`
+  - `2e032d4e5` `Merge sunnchao/fix-campaign-tier-placeholder into main_sunnchao`
+  - `7f2cb6824` `Merge sunnchao/fix-campaign-tier-placeholder (edac2b456) into main_sunnchao`
+- 上游新增提交：4 个，涉及 78 个文件，`+3796 / -727`
+- 合并提交相对本地第一父提交：78 个文件，`+3796 / -727`
+- 上游最新 Tag / Release：仍为 `v1.0.0-rc.53`（无新 Tag / Release）
+
+#### 上游提交清单（`910718fc6..ad9c70abc`）
+
+- `cd0904d97` feat(alibaba): add qwen-image-3.5 to task plugin (#8903)
+- `51887d1e5` Separate channel recovery checks from active inspections (#8909)
+- `86133fd17` fix(gemini): preserve request-level cacheControl in native requests (#8912)
+- `ad9c70abc` feat(plugin): add OIDC verification, refresh gating, and relay fixes for provider plugins (#8896)
+
+#### 冲突文件与解决方案
+
+| 文件 | 解决方案 |
+| --- | --- |
+| `web/src/i18n/locales/{en,fr,ja,ru,vi,zh,zh-TW}.json`（共 7 个） | 两侧新增键零重叠（本地 +210 键，上游 +20 键）。按 `.agents/skills/i18n-translate/SKILL.md` 规范，恢复 `--ours` 基线（8082 键/语种）后通过临时 `web/scripts/add-missing-keys.mjs` 写入全部 7 语种 20 个上游新增键（共 140 条翻译）并执行 `bun run i18n:sync`，合并后各语种均为 8102 键且 `missingCount: 0`、`extrasCount: 0`、占位符一致；随后删除临时脚本与 `_sync-report.json` 并还原 `_reports/`。 |
+
+- 其余 11 个本地与上游重叠的文件均自动合并通过（0 个内容冲突）。
+
+#### 合并复核说明
+
+- 本次合并涉及任务插件（`plugins/tasks/alibaba/plugin.js`）、提供商插件契约（`pluginkit/`）、多语种文案与前端系统设置/渠道界面，已按门禁完整查阅 `.agents/rules/billing.md`、`pluginkit/v1.md`、`web/AGENTS.md` 以及 `.agents/skills/{i18n-translate,shadcn-ui,vercel-react-best-practices}/SKILL.md`。
+- 本次合并无新增或删除本地特性；已逐一核对全部 11 个自动合并重叠文件，确认本地定制与上游新增完整共存：
+  - `.env.example`：保留 `SUB2API_SSO_ENABLED` 等本地变量，合入上游弃用环境变量说明与 `CHANNEL_UPDATE_FREQUENCY` 注释修正。
+  - `AGENTS.md`：保留本地 `Feature-local frontend i18n` 约定，合入上游插件最小契约与实体规则。
+  - `controller/channel-test.go`：保留 `input.UsingGroup = info.UsingGroup`，合入 `resolveChannelTestModel`、`outcome.model`、`upstreamStatus` 与 `RecoveryFailures` 恢复失败记录。
+  - `controller/option.go`：保留 `GitHubMinimumAccountAgeDays`、`GroupModelBilling`、`billing_setting.image_spec_price`，合入 `channel_monitor` 节点生效状态返回。
+  - `main.go`：保留 `configureTrustedProxies`、`SyncTopicSub2APIOAuth` 与 `ReloadSub2APIOAuthCache`，合入上游旧环境变量弃用告警日志。
+  - `model/channel.go`：保留 `ContainsGroup` 与 `ApplyGroupFilter`，合入 `applyMultiKeyStatusAtIndex`、`RecoverAutoDisabledChannel` 与状态变更并发保护。
+  - `pluginkit/v1.d.ts` / `pluginkit/v1.md`：保留本地 `billing.requestRules.fixedPriceUnit` 声明与文档，合入 `verifyOIDCIdToken`、`refreshNotBefore`、最小契约规则与 `convertRequest` 错误返回说明。
+  - `relay/channel/providerplugin/adaptor.go`：保留 `service.PluginUpstreamErrorHeader`，合入 `convertRequestError`（4xx 跳过重试与封禁、隔离 `clientDetail`）。
+  - `relay/common/relay_info.go`：保留 `SubscriptionBillingMode`，合入 `RouteDisablesPassThrough`、`UsePassThroughBody()` 与 `RemoveDisabledFieldsForAttempt`。
+  - `web/src/features/system-settings/types.ts`：保留 `GitHubMinimumAccountAgeDays`、`billing_setting.image_spec_price`、`WaffoPancakeUnitPrice`、`topup_campaign_setting.*`，合入 `SystemOptionsResponse.channel_monitor`。
+- 上游变更摘要：
+  - `cd0904d97`（`#8903`）：阿里云百炼任务插件新增 `qwen-image-3.5`（`maxN: 6`、`maxInput: 10`，加入 `QWEN_IMAGE3_MODELS`，透传 `consistent_edit` 与 `force_rgba` 布尔参数，复用 `QWEN_IMAGE_LIMITS[...].maxInput` 约束 `usage.input_image_count`）。
+  - `51887d1e5`（`#8909`）：拆分渠道主动巡检与自动停用恢复检测调度，新增 `monitor_setting.channel_recovery_minutes`（为 0 时沿用生效测试间隔）与 `CreatePlannedSystemTask` 过期计划丢弃保护，恢复时尊重手动禁用，后台展示当前节点生效配置与未恢复原因。
+  - `86133fd17`（`#8912`）：Gemini 原生请求 DTO `GeminiChatRequest` 新增 `CacheControl`（兼容 `cache_control` 蛇形字段解析）。
+  - `ad9c70abc`（`#8896`）：提供商插件新增 `utils.verifyOIDCIdToken`（仅 `login`/`refresh` 可用，强校验 HTTPS 与 `allowedHosts`/TLS/无重定向）、`refreshNotBefore` 刷新门控、`relogin` 凭证替换与多密钥精确索引状态更新、`convertRequest` 客户端错误透传、`UsePassThroughBody()` 路由禁用透传与空模型跳过生成 `abilities`。
+- 全量变更清单可用 `git diff --name-status 7f2cb6824 ab77d65da` 追溯。
+
+#### 验证结果
+
+- 格式与空白：`gofmt -l`（52 个变更 `.go` 文件）、`git diff HEAD --check` 与 `git diff --cached --check` 均通过（无格式/空白错误、无冲突标记）；`common/log_text.zh-CN.json` JSON 校验通过。
+- 独立子模块（`GOWORK=off`）：
+  - `pluginkit`：`go build ./... && go test ./... -count=1` 通过（`3.797s`）。
+  - `relaykit`：`go build ./... && go test ./... -count=1` 全部子包通过。
+- 根模块编译：`go build ./... && go test ./... -run '^$' -count=1` 全部包编译通过（前端生产构建先行完成，无 `web/dist` 竞态）。
+- 定向与包 Go 测试（均退出码 0）：
+  - `go test ./plugins -run 'TestAlibaba' -v -count=1`：`PASS`（`0.937s`，含 `qwen-image-3.5` 用例）。
+  - `go test ./plugins ./pkg/jsplugin ./setting/operation_setting ./relay/channel/providerplugin ./relay/channel/claude ./relay/common ./relay/helper ./relay -count=1`：全部通过（`plugins` `1.684s`、`pkg/jsplugin` `0.480s`、`setting/operation_setting` `0.359s`、`providerplugin` `0.772s`、`claude` `0.761s`、`relay/common` `0.434s`、`relay/helper` `3.565s`、`relay` `1.076s`）。
+  - `go test ./router -run 'Test.*Plugin|Test.*Provider|Test.*ConvertRequest' -v -count=1`：`PASS`（`9.066s`，含新增 `TestHeaderlessSSEStreamConversionAndNDJSONFallback`、`TestConvertRequestClientErrorReturns4xxWithoutRetryOrBan`、`TestConvertingProviderRoutesBypassPassThroughAndGlobalUpgrade`）。
+  - `go test ./service -run 'TestProviderPlugin|TestSystemTask|TestChannel|TestOIDC' -count=1`：`PASS`（`0.819s`）；`go test ./service -run 'TestRefresh|TestRevoke|TestCredential|TestScheduled|TestPluginOIDC|TestRelogin|TestMultiKeyRelogin|TestPluginLogin' -count=1`：`PASS`（`6.407s`）。
+  - `go test ./controller -run 'TestChannel|TestProviderPlugin|TestSystemTask|TestOption' -skip 'TestRelayKeepAlive' -count=1`：`PASS`（`1.197s`；跳过既有 `TestRelayKeepAlive*` nil-Redis panic 基线）。
+  - `go test ./model -run 'TestPlannedSystemTask|TestSystemTask|TestRequestPolicy|TestRecoverAutoDisabledChannel|TestAddAbilitiesSkipsEmptyModels|TestScheduledChannel|TestUpdateChannelOtherInfo|TestChannel' -count=1`：`PASS`（`0.675s`）；`go test . -count=1`：`PASS`（`0.836s`）。
+- 真实三库验证（SQLite `3.50.4`、临时 OrbStack 容器 MySQL `8.4.13` 与 PostgreSQL `18.7`；首次运行因 MySQL TCP 尚未完成初始化出现 `driver: bad connection`，确认 TCP 横幅就绪后完整重跑通过；测毕已删除临时容器 `newapi-merge-mysql-233` 与 `newapi-merge-pg-233` 并确认无残留）：
+  - `model` 三库矩阵：`TestBatchSetChannelTagDatabaseMatrix`、`TestChannelOtherInfoWritesKeepConcurrentChanges`、`TestAutoDisableKeepsManualDisable`、`TestRecoverAutoDisabledChannelKeepsConcurrentManualDisable`、`TestAutoDisableOfAScheduledPluginKey`、`TestRequestPolicyDatabaseMatrix`、`TestPlannedSystemTaskDatabaseMatrix`、`TestSystemTaskHistoryDatabaseMatrix` 全部通过（`3.923s`）；`TestAddAbilitiesSkipsEmptyModels` 三库均通过（SQLite `0.01s`、MySQL `0.72s`、PostgreSQL `0.15s`）；`TestScheduledChannelDatabaseRowLock` MySQL（`0.89s`）/ PostgreSQL（`0.29s`）通过（SQLite 按设计使用进程锁跳过）。
+  - `controller` 三库矩阵：`TestPluginReadDatabaseMatrix`、`TestProviderChannelManagementDatabaseMatrix`（SQLite/MySQL/PostgreSQL 全子用例）及 `TestChannelTestSurfacesConvertRequestClientDiagnostic` 全部通过（`12.621s`）。
+  - `service` MySQL/PostgreSQL 方言测试：`TestRefreshNotBeforeAndReloginCredentialReplacement`、`TestReloginRefreshRacingWithSuccessfulLoginPreservesEnabledChannel`、`TestMultiKeyReloginUpdatesCacheStatusAndTargetsExactIndex`、`TestScheduledOwnDisableDoesNotBecomeScanTrigger` 在 MySQL（`6.034s`）与 PostgreSQL（`2.185s`）均通过。
+- 前端校验与构建：
+  - `bun run i18n:sync`：7 语种均为 `8102` 键，`missingCount: 0`、`extrasCount: 0`，20 个上游新增键及占位符全部校验一致，未翻译计数维持基线（`ja: 5`、`ru: 7`、`zh: 3`，其余 `0`）。注：`find-missing-keys.mjs` 扫描到的 705 项来自各模块本地 `i18n.ts` 与旧 JSX 文件（符合 `AGENTS.md` 约定）。
+  - `oxfmt -c .oxfmtrc.json --check`（13 个变更 TS/TSX 文件）：全部通过。
+  - `oxlint -c .oxlintrc.json`（13 个变更 TS/TSX 文件）：`0 warnings`、`1 error`，为 `HEAD` 既有基线（`channel-health-section.tsx:264:7` `react(incompatible-library)` `form.watch`，`HEAD` 原第 307 行已存在）。
+  - `bun check -b`：`103` 条既有错误（41 个文件），与 `v1.1.229`–`v1.1.232` 基线完全一致，本次变更文件无新增 TS 错误。
+  - Vitest（7 个受影响测试套）：`5/7` 文件、`151/163` 用例通过（`languages.test.ts` `3`、`usage-log-headers.test.ts` `7`、`channel-health-layout.test.tsx` `4`、`settings.test.tsx` `20`、`channel-configuration.test.tsx` `116`，以及 `system-tasks-panel.test.tsx` 中 `1` 例通过）；其余 2 个文件（`system-tasks-panel.test.tsx` `6` 例、`channel-test-dialog-endpoints.test.tsx` `6` 例）全部 12 项失败均为已知基线 `TypeError: getPageNumbers is not a function`（`DataTablePagination` 受 `web/src/lib/utils.js` 遮蔽 `utils.ts` 导出影响）。
+  - 生产构建：`cd web && DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION=v1.1.233 bun run build` 通过（`12.7s`，总计 `69158.3 kB`，gzip `21517.4 kB`）。
+
+#### 发布与工作流
+
+- 版本：`v1.1.233`（待提交 `VERSION`、推送 tag 并监测 GitHub Actions 结果后回填）。
