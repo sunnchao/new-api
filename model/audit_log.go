@@ -198,6 +198,7 @@ func GetAuditLogs(filter AuditLogFilter, start, limit, viewerRole int) ([]*Audit
 			entry.Other.AdminInfo = nil
 			entry.Other.AuditInfo = nil
 		}
+		normalizeTopupCampaignAuditOp(entry.Other.Op)
 	}
 	return logs, total, nil
 }

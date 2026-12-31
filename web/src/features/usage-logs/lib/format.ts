@@ -752,8 +752,10 @@ export function formatTopupCampaignMatchedTier(
     const match = /^Tier\s+(\d+)$/i.exec(trimmed)
     if (match) {
       const parsed = Number.parseInt(match[1], 10)
-      if (Number.isSafeInteger(parsed) && parsed > 0) {
-        return t('Tier {{index}}', { index: parsed })
+      if (Number.isSafeInteger(parsed) && parsed >= 0) {
+        return parsed > 0
+          ? t('Tier {{index}}', { index: parsed })
+          : t('No tier yet')
       }
     }
     if (trimmed) return trimmed
@@ -829,7 +831,8 @@ function renderTopupCampaignAuditContent(
     rawParams.wallet_credited,
     rawParams.wallet_credited_usd
   )
-  const quota = displayAuditValue(rawParams.quota) ?? walletCredited
+  const quota =
+    displayAuditValue(rawParams.quota) ?? walletCredited ?? tierBonusDelta
   const matchedTier = formatTopupCampaignMatchedTier(rawParams, t)
 
   const templateParams: Record<string, string> = {

@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -302,6 +303,7 @@ func TestAdminTopupCampaignProgressAndAdjustFlow(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(auditOther0), `"amount_delta_usd":60`)
 	assert.Contains(t, string(auditOther0), `"matched_tier_index":0`)
+	assert.Contains(t, string(auditOther0), `"target_tier_index":0`)
 	assert.Contains(t, auditLogs[1].Content, "direct sub tier 1")
 	assert.NotContains(t, auditLogs[1].Content, "${")
 	assert.NotContains(t, auditLogs[1].Content, "{{")
@@ -316,6 +318,7 @@ func TestAdminTopupCampaignProgressAndAdjustFlow(t *testing.T) {
 	assert.Contains(t, string(auditOther1), `"amount_delta_usd":90`)
 	assert.Contains(t, string(auditOther1), `"cumulative_amount_usd":150`)
 	assert.Contains(t, string(auditOther1), `"matched_tier_index":1`)
+	assert.Contains(t, string(auditOther1), `"target_tier_index":1`)
 
 	// Crossing Tier 2 ($200 -> cumulative $350) with grant_bonus: true -> credits wallet, writes audit log AND LogTypeTopup row.
 	adjustGrantBody := fmt.Sprintf(
@@ -364,6 +367,7 @@ func TestAdminTopupCampaignProgressAndAdjustFlow(t *testing.T) {
 	assert.Contains(t, userTopupLogs[0].Other, `"amount_delta_usd":200`)
 	assert.Contains(t, userTopupLogs[0].Other, `"cumulative_amount_usd":350`)
 	assert.Contains(t, userTopupLogs[0].Other, `"matched_tier_index":2`)
+	assert.Contains(t, userTopupLogs[0].Other, `"target_tier_index":2`)
 
 	var grantAuditLogs []model.AuditLog
 	require.NoError(t, model.LOG_DB.Where("action = ?", "topup_campaign.tier_adjust_grant").Find(&grantAuditLogs).Error)
@@ -377,6 +381,10 @@ func TestAdminTopupCampaignProgressAndAdjustFlow(t *testing.T) {
 	assert.Contains(t, grantAuditLogs[0].Content, "200.00")
 	assert.Contains(t, grantAuditLogs[0].Content, "350.00")
 	assert.Contains(t, grantAuditLogs[0].Content, "40.00")
+	grantAuditOther, err := common.Marshal(grantAuditLogs[0].Other)
+	require.NoError(t, err)
+	assert.Contains(t, string(grantAuditOther), `"matched_tier_index":2`)
+	assert.Contains(t, string(grantAuditOther), `"target_tier_index":2`)
 
 	// Admin progress endpoint reflects exact events, quota metadata, and reached top tier.
 	progressPath := fmt.Sprintf("/api/topup/campaign/admin/user-progress?user_id=%d&campaign_key=%s", f.targetUser.Id, f.campaignKey)
@@ -450,4 +458,310 @@ func TestAdminTopupCampaignProgressAndAdjustFlow(t *testing.T) {
 	assert.Equal(t, 50.0, selfResp.Data.Self.TierBonusGranted)
 	assert.Equal(t, 1, selfResp.Data.Self.CurrentTierIndex)
 	assert.True(t, selfResp.Data.Self.TopReached)
+}
+
+func TestAdminTopupCampaignAdjustLogsRMBAndLegacyReadNormalization(t *testing.T) {
+	f := setupTopupCampaignAdminControllerTest(t)
+
+	general := operation_setting.GetGeneralSetting()
+	previousDisplayType := general.QuotaDisplayType
+	previousExchangeRate := operation_setting.USDExchangeRate
+	general.QuotaDisplayType = operation_setting.QuotaDisplayTypeCNY
+	operation_setting.USDExchangeRate = 7.2
+	t.Cleanup(func() {
+		general.QuotaDisplayType = previousDisplayType
+		operation_setting.USDExchangeRate = previousExchangeRate
+	})
+
+	campaignKey := "yuandan-2027"
+	periods := fmt.Sprintf(
+		`[{"campaign_key":%q,"start_time":%d,"end_time":%d,"tiers":[{"min_amount":50,"bonus_amount":5},{"min_amount":100,"bonus_amount":10}]}]`,
+		campaignKey,
+		f.now.Add(-time.Hour).Unix(),
+		f.now.Add(time.Hour).Unix(),
+	)
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"topup_campaign_setting.enabled": "true",
+		"topup_campaign_setting.periods": periods,
+	}))
+
+	blockUser := &model.User{
+		Id:          4,
+		Username:    "block",
+		DisplayName: "block",
+		Email:       "block@example.com",
+		Password:    "hashed-placeholder",
+		Role:        common.RoleCommonUser,
+		Status:      common.UserStatusEnabled,
+		Group:       "default",
+		AffCode:     "aff-block",
+		AuthVersion: 1,
+	}
+	require.NoError(t, model.DB.Create(blockUser).Error)
+	require.Equal(t, 4, blockUser.Id)
+
+	// Below tier 1 with grant_bonus=false -> matched_tier_index=0 and target_tier_index=0.
+	belowBody := fmt.Sprintf(`{"user_id":%d,"campaign_key":%q,"amount_usd":20,"grant_bonus":false}`, blockUser.Id, campaignKey)
+	recBelow := f.do(http.MethodPost, "/api/topup/campaign/admin/adjust-tier", belowBody, f.rootToken)
+	require.Equal(t, http.StatusOK, recBelow.Code)
+	assert.Contains(t, recBelow.Body.String(), `"success":true`)
+
+	// Tier 1 non-grant adjustment on secondary user -> matched_tier_index=1 and target_tier_index=1.
+	nonGrantBody := fmt.Sprintf(`{"user_id":%d,"campaign_key":%q,"amount_usd":50,"grant_bonus":false}`, f.targetUser.Id, campaignKey)
+	recNonGrant := f.do(http.MethodPost, "/api/topup/campaign/admin/adjust-tier", nonGrantBody, f.rootToken)
+	require.Equal(t, http.StatusOK, recNonGrant.Code)
+	assert.Contains(t, recNonGrant.Body.String(), `"success":true`)
+
+	// Crossing tier 2 ($80 -> cumulative $100) with grant_bonus=true -> $15 * 7.2 = ¥108.000000.
+	grantBody := fmt.Sprintf(`{"user_id":%d,"campaign_key":%q,"amount_usd":80,"grant_bonus":true}`, blockUser.Id, campaignKey)
+	recGrant := f.do(http.MethodPost, "/api/topup/campaign/admin/adjust-tier", grantBody, f.rootToken)
+	require.Equal(t, http.StatusOK, recGrant.Code)
+	assert.Contains(t, recGrant.Body.String(), `"success":true`)
+
+	for _, viewerRole := range []int{common.RoleRootUser, common.RoleAdminUser} {
+		audits, total, err := model.GetAuditLogs(model.AuditLogFilter{Category: model.AuditCategoryOperation}, 0, 20, viewerRole)
+		require.NoError(t, err)
+		if viewerRole == common.RoleRootUser {
+			assert.EqualValues(t, 3, total)
+			var sawTier0, sawTier1, sawGrant bool
+			for _, entry := range audits {
+				assert.NotContains(t, entry.Content, "${")
+				assert.NotContains(t, entry.Content, "{{")
+				assert.NotContains(t, entry.Content, "}}")
+				encoded, marshalErr := common.Marshal(entry.Other)
+				require.NoError(t, marshalErr)
+				switch entry.Action {
+				case "topup_campaign.tier_adjust":
+					if strings.Contains(entry.Content, "block") {
+						sawTier0 = true
+						assert.Contains(t, string(encoded), `"matched_tier_index":0`)
+						assert.Contains(t, string(encoded), `"target_tier_index":0`)
+					} else {
+						sawTier1 = true
+						assert.Contains(t, string(encoded), `"matched_tier_index":1`)
+						assert.Contains(t, string(encoded), `"target_tier_index":1`)
+						assert.Contains(t, entry.Content, "¥36.000000")
+					}
+				case "topup_campaign.tier_adjust_grant":
+					sawGrant = true
+					assert.Contains(t, entry.Content, "block")
+					assert.Contains(t, entry.Content, campaignKey)
+					assert.Contains(t, entry.Content, "¥108.000000")
+					assert.Contains(t, string(encoded), `"matched_tier_index":2`)
+					assert.Contains(t, string(encoded), `"target_tier_index":2`)
+				}
+			}
+			assert.True(t, sawTier0)
+			assert.True(t, sawTier1)
+			assert.True(t, sawGrant)
+		}
+	}
+
+	allLogs, totalLogs, err := model.GetAllLogs(model.LogFilter{Type: model.LogTypeTopup}, 0, 10)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, totalLogs)
+	require.Len(t, allLogs, 1)
+	model.FormatRootLogs(allLogs)
+	assert.Contains(t, allLogs[0].Content, "block")
+	assert.Contains(t, allLogs[0].Content, campaignKey)
+	assert.Contains(t, allLogs[0].Content, "¥108.000000")
+	assert.NotContains(t, allLogs[0].Content, "${")
+	assert.NotContains(t, allLogs[0].Content, "{{")
+	assert.NotContains(t, allLogs[0].Content, "}}")
+	assert.Contains(t, allLogs[0].Other, `"matched_tier_index":2`)
+	assert.Contains(t, allLogs[0].Other, `"target_tier_index":2`)
+
+	model.FormatAdminLogs(allLogs)
+	assert.Contains(t, allLogs[0].Other, `"matched_tier_index":2`)
+	assert.Contains(t, allLogs[0].Other, `"target_tier_index":2`)
+
+	userLogs, totalUserLogs, err := model.GetUserLogs(blockUser.Id, model.LogFilter{Type: model.LogTypeTopup}, 0, 10)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, totalUserLogs)
+	require.Len(t, userLogs, 1)
+	assert.Contains(t, userLogs[0].Content, "¥108.000000")
+	assert.Contains(t, userLogs[0].Other, `"matched_tier_index":2`)
+	assert.Contains(t, userLogs[0].Other, `"target_tier_index":2`)
+
+	// Stored v2 (missing target_tier_index), v1 (only target_tier_index), degraded (only matched_tier), and failed rows.
+	nowUnix := f.now.Unix()
+	storedAudits := []model.AuditLog{
+		{
+			EventId:   "legacy-v2-missing-target",
+			UserId:    blockUser.Id,
+			Username:  "block",
+			ActorRole: common.RoleAdminUser,
+			CreatedAt: nowUnix + 1,
+			Category:  model.AuditCategoryOperation,
+			Action:    "topup_campaign.tier_adjust_grant",
+			Success:   true,
+			RequestId: "req-v2-missing-target",
+			Content:   "Stored v2 record",
+			Other: model.AuditOther{
+				Op: &model.AuditOperation{
+					Action: "topup_campaign.tier_adjust_grant",
+					Params: model.AuditFields{
+						"campaign_key":       campaignKey,
+						"target_username":    "block",
+						"target_user_id":     4,
+						"matched_tier_index": 2,
+						"matched_tier":       "Tier 2",
+						"quota":              "¥108.000000",
+					},
+				},
+			},
+		},
+		{
+			EventId:   "legacy-v1-only-target",
+			UserId:    blockUser.Id,
+			Username:  "block",
+			ActorRole: common.RoleAdminUser,
+			CreatedAt: nowUnix + 2,
+			Category:  model.AuditCategoryOperation,
+			Action:    "topup_campaign.tier_adjust_grant",
+			Success:   true,
+			RequestId: "req-v1-only-target",
+			Content:   "Stored v1 record",
+			Other: model.AuditOther{
+				Op: &model.AuditOperation{
+					Action: "topup_campaign.tier_adjust_grant",
+					Params: model.AuditFields{
+						"campaign_key":      campaignKey,
+						"target_username":   "block",
+						"target_user_id":    4,
+						"target_tier_index": 2,
+						"quota":             "¥108.000000",
+					},
+				},
+			},
+		},
+		{
+			EventId:   "legacy-label-only",
+			UserId:    blockUser.Id,
+			Username:  "block",
+			ActorRole: common.RoleAdminUser,
+			CreatedAt: nowUnix + 3,
+			Category:  model.AuditCategoryOperation,
+			Action:    "topup_campaign.tier_adjust",
+			Success:   true,
+			RequestId: "req-label-only",
+			Content:   "Stored label-only record",
+			Other: model.AuditOther{
+				Op: &model.AuditOperation{
+					Action: "topup_campaign.tier_adjust",
+					Params: model.AuditFields{
+						"campaign_key":    campaignKey,
+						"target_username": "block",
+						"target_user_id":  4,
+						"matched_tier":    "Tier 2",
+					},
+				},
+			},
+		},
+		{
+			EventId:   "legacy-failed-no-tier",
+			UserId:    blockUser.Id,
+			Username:  "block",
+			ActorRole: common.RoleAdminUser,
+			CreatedAt: nowUnix + 4,
+			Category:  model.AuditCategoryOperation,
+			Action:    "topup_campaign.tier_adjust",
+			Success:   false,
+			RequestId: "req-failed-no-tier",
+			Content:   "Failed top-up campaign tier adjustment",
+			Other: model.AuditOther{
+				Op: &model.AuditOperation{
+					Action: "topup_campaign.tier_adjust",
+					Params: model.AuditFields{
+						"campaign_key":   campaignKey,
+						"target_user_id": 4,
+						"failure_reason": "not_whitelisted",
+					},
+				},
+			},
+		},
+	}
+	for i := range storedAudits {
+		require.NoError(t, model.LOG_DB.Create(&storedAudits[i]).Error)
+	}
+
+	for _, viewerRole := range []int{common.RoleAdminUser, common.RoleRootUser} {
+		for _, tc := range []struct {
+			requestID   string
+			expectTiers bool
+		}{
+			{"req-v2-missing-target", true},
+			{"req-v1-only-target", true},
+			{"req-label-only", true},
+			{"req-failed-no-tier", false},
+		} {
+			rows, _, queryErr := model.GetAuditLogs(model.AuditLogFilter{RequestId: tc.requestID}, 0, 5, viewerRole)
+			require.NoError(t, queryErr)
+			require.Len(t, rows, 1)
+			encoded, marshalErr := common.Marshal(rows[0].Other)
+			require.NoError(t, marshalErr)
+			if tc.expectTiers {
+				assert.Contains(t, string(encoded), `"matched_tier_index":2`, tc.requestID)
+				assert.Contains(t, string(encoded), `"target_tier_index":2`, tc.requestID)
+			} else {
+				assert.NotContains(t, string(encoded), `"target_tier_index"`, tc.requestID)
+				assert.NotContains(t, string(encoded), `"matched_tier_index"`, tc.requestID)
+			}
+		}
+	}
+
+	storedLogs := []model.Log{
+		{
+			UserId:    blockUser.Id,
+			Username:  "block",
+			CreatedAt: nowUnix + 1,
+			Type:      model.LogTypeTopup,
+			RequestId: "log-v2-missing-target",
+			Content:   "Stored v2 topup log",
+			Other:     `{"admin_info":{"admin_id":1},"op":{"action":"topup_campaign.tier_adjust_grant","params":{"campaign_key":"yuandan-2027","target_username":"block","target_user_id":4,"matched_tier_index":2,"matched_tier":"Tier 2","quota":"¥108.000000"}}}`,
+		},
+		{
+			UserId:    blockUser.Id,
+			Username:  "block",
+			CreatedAt: nowUnix + 2,
+			Type:      model.LogTypeTopup,
+			RequestId: "log-v1-only-target",
+			Content:   "Stored v1 topup log",
+			Other:     `{"admin_info":{"admin_id":1},"op":{"action":"topup_campaign.tier_adjust_grant","params":{"campaign_key":"yuandan-2027","target_username":"block","target_user_id":4,"target_tier_index":2,"quota":"¥108.000000"}}}`,
+		},
+		{
+			UserId:    blockUser.Id,
+			Username:  "block",
+			CreatedAt: nowUnix + 3,
+			Type:      model.LogTypeTopup,
+			RequestId: "log-label-only",
+			Content:   "Stored label-only topup log",
+			Other:     `{"admin_info":{"admin_id":1},"op":{"action":"topup_campaign.tier_adjust_grant","params":{"campaign_key":"yuandan-2027","target_username":"block","target_user_id":4,"matched_tier":"Tier 2","quota":"¥108.000000"}}}`,
+		},
+	}
+	for i := range storedLogs {
+		require.NoError(t, model.LOG_DB.Create(&storedLogs[i]).Error)
+	}
+
+	for _, reqID := range []string{"log-v2-missing-target", "log-v1-only-target", "log-label-only"} {
+		adminLogs, _, queryErr := model.GetAllLogs(model.LogFilter{RequestId: reqID}, 0, 5)
+		require.NoError(t, queryErr)
+		require.Len(t, adminLogs, 1)
+		model.FormatAdminLogs(adminLogs)
+		assert.Contains(t, adminLogs[0].Other, `"matched_tier_index":2`, reqID)
+		assert.Contains(t, adminLogs[0].Other, `"target_tier_index":2`, reqID)
+
+		rootLogs, _, queryErr := model.GetAllLogs(model.LogFilter{RequestId: reqID}, 0, 5)
+		require.NoError(t, queryErr)
+		require.Len(t, rootLogs, 1)
+		model.FormatRootLogs(rootLogs)
+		assert.Contains(t, rootLogs[0].Other, `"matched_tier_index":2`, reqID)
+		assert.Contains(t, rootLogs[0].Other, `"target_tier_index":2`, reqID)
+
+		selfLogs, _, queryErr := model.GetUserLogs(blockUser.Id, model.LogFilter{RequestId: reqID}, 0, 5)
+		require.NoError(t, queryErr)
+		require.Len(t, selfLogs, 1)
+		assert.Contains(t, selfLogs[0].Other, `"matched_tier_index":2`, reqID)
+		assert.Contains(t, selfLogs[0].Other, `"target_tier_index":2`, reqID)
+	}
 }
