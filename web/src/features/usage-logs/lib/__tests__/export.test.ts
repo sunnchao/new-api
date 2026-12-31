@@ -19,6 +19,14 @@ For commercial licensing, please contact support@quantumnous.com
 import { createInstance } from 'i18next'
 import { describe, expect, test } from 'vitest'
 
+import en from '@/i18n/locales/en.json'
+import fr from '@/i18n/locales/fr.json'
+import ja from '@/i18n/locales/ja.json'
+import ru from '@/i18n/locales/ru.json'
+import viLocale from '@/i18n/locales/vi.json'
+import zhTW from '@/i18n/locales/zh-TW.json'
+import zh from '@/i18n/locales/zh.json'
+
 import type { UsageLog } from '../../data/schema'
 import { getLogCsvHeader, getLogCsvRow, toCsvLine } from '../export'
 
@@ -226,4 +234,70 @@ describe('usage log CSV export', () => {
       toCsvLine(['=HYPERLINK("x")', '-12.5', '+cmd', 'a"b', 'two\nlines'])
     ).toBe(`"'=HYPERLINK(""x"")","-12.5","'+cmd","a""b","two\nlines"\r\n`)
   })
+
+  test.each([
+    ['en', en],
+    ['zh', zh],
+    ['zh-TW', zhTW],
+    ['fr', fr],
+    ['ja', ja],
+    ['ru', ru],
+    ['vi', viLocale],
+  ] as const)(
+    'exports localized top-up campaign grant details without placeholders in %s',
+    async (lng, resource) => {
+      const i18n = createInstance()
+      await i18n.init({
+        lng,
+        fallbackLng: 'en',
+        nsSeparator: false,
+        resources: { en, [lng]: resource },
+        interpolation: { escapeValue: false },
+      })
+      const campaignGrantLog: UsageLog = {
+        ...consumeLog,
+        type: 1,
+        username: 'block',
+        token_name: '',
+        token_id: 0,
+        model_name: '',
+        channel: 0,
+        channel_name: '',
+        group: '',
+        quota: 0,
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        use_time: 0,
+        is_stream: false,
+        content: 'English export fallback',
+        other: JSON.stringify({
+          op: {
+            action: 'topup_campaign.tier_adjust_grant',
+            params: {
+              campaign_key: 'yuandan-2027',
+              target_username: 'block',
+              target_user_id: 4,
+              amount_delta: '¥720.000000',
+              cumulative_amount: '¥720.000000',
+              matched_tier_index: 2,
+              target_tier_index: 2,
+              matched_tier: 'Tier 2',
+              quota: '¥108.000000',
+            },
+          },
+        }),
+      }
+
+      const row = getLogCsvRow(campaignGrantLog, true, i18n.t)
+      const details = row.at(-1) ?? ''
+      expect(details).not.toContain('{{')
+      expect(details).not.toContain('}}')
+      expect(details).not.toBe('English export fallback')
+      expect(details).toContain('block')
+      expect(details).toContain('4')
+      expect(details).toContain('yuandan-2027')
+      expect(details).toContain('¥108.000000')
+      expect(details).toContain(i18n.t('Tier {{index}}', { index: 2 }))
+    }
+  )
 })

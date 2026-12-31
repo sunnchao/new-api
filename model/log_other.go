@@ -266,6 +266,16 @@ func formatLogOtherJSON(value string, visibility logOtherVisibility) string {
 		}
 	}
 
+	if rawOp, exists := values["op"]; exists && strings.Contains(string(rawOp), "topup_campaign.tier_adjust") {
+		var op AuditOperation
+		if err := common.Unmarshal(rawOp, &op); err == nil && normalizeTopupCampaignAuditOp(&op) {
+			if encodedOp, err := common.Marshal(op); err == nil {
+				values["op"] = encodedOp
+				changed = true
+			}
+		}
+	}
+
 	if !changed {
 		return value
 	}

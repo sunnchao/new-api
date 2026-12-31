@@ -24,6 +24,7 @@ import {
   isBalanceMigrationLog,
   logTokenName,
   parseLogOther,
+  renderAuditContent,
   renderLogContent,
 } from './format'
 import {
@@ -80,6 +81,13 @@ export function getLogCsvRow(
       ? `#${log.channel} ${log.channel_name}`
       : `#${log.channel}`
   }
+  const details =
+    log.type === 1 || log.type === 3 || log.type === 7
+      ? (renderAuditContent(other, t) ??
+        renderLogContent(other, t) ??
+        log.content ??
+        '')
+      : (renderLogContent(other, t) ?? log.content ?? '')
   return [
     formatTimestampToDate(log.created_at),
     t(getLogTypeConfig(log.type).label),
@@ -101,7 +109,7 @@ export function getLogCsvRow(
       : '',
     log.ip ?? '',
     log.request_id ?? '',
-    renderLogContent(other, t) ?? log.content ?? '',
+    details,
   ]
 }
 

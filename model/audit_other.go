@@ -1,9 +1,12 @@
 package model
 
 import (
+	"bytes"
 	"database/sql/driver"
 	"encoding/json"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 )
@@ -95,4 +98,69 @@ func (other *AuditOther) Scan(value any) error {
 	}
 	*other = decoded
 	return nil
+}
+
+// normalizeTopupCampaignAuditOp keeps matched_tier_index and target_tier_index
+// mirrored on top-up campaign tier adjustment records so both current and
+// older frontends resolve tier placeholders across stored v1/v2 rows.
+func normalizeTopupCampaignAuditOp(op *AuditOperation) bool {
+	if op == nil || len(op.Params) == 0 {
+		return false
+	}
+	if op.Action != "topup_campaign.tier_adjust" && op.Action != "topup_campaign.tier_adjust_grant" {
+		return false
+	}
+	isPresent := func(key string) bool {
+		value, ok := op.Params[key]
+		if !ok || value == nil {
+			return false
+		}
+		if raw, isRaw := value.(json.RawMessage); isRaw {
+			trimmed := bytes.TrimSpace(raw)
+			return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null"))
+		}
+		return true
+	}
+
+	hasMatched := isPresent("matched_tier_index")
+	hasTarget := isPresent("target_tier_index")
+	if hasMatched && hasTarget {
+		return false
+	}
+	if hasMatched {
+		op.Params["target_tier_index"] = op.Params["matched_tier_index"]
+		return true
+	}
+	if hasTarget {
+		op.Params["matched_tier_index"] = op.Params["target_tier_index"]
+		return true
+	}
+
+	var label string
+	switch value := op.Params["matched_tier"].(type) {
+	case string:
+		label = value
+	case json.RawMessage:
+		if err := common.Unmarshal(value, &label); err != nil {
+			return false
+		}
+	default:
+		return false
+	}
+	label = strings.TrimSpace(label)
+	var index int
+	if strings.EqualFold(label, "No tier yet") {
+		index = 0
+	} else if rest, ok := strings.CutPrefix(strings.ToLower(label), "tier "); ok {
+		parsed, err := strconv.Atoi(strings.TrimSpace(rest))
+		if err != nil || parsed < 0 {
+			return false
+		}
+		index = parsed
+	} else {
+		return false
+	}
+	op.Params["matched_tier_index"] = index
+	op.Params["target_tier_index"] = index
+	return true
 }

@@ -607,24 +607,22 @@ export function buildAuditDetails(
       delete params.matched_tier_index
       delete params.target_tier_index
     }
-    if (
-      params.amount_delta === undefined &&
-      typeof params.amount_delta_usd === 'number' &&
-      Number.isFinite(params.amount_delta_usd)
-    ) {
-      params.amount_delta = `$${params.amount_delta_usd.toFixed(2)}`
-      delete params.amount_delta_usd
-    } else if (params.amount_delta !== undefined) {
-      delete params.amount_delta_usd
-    }
-    if (params.cumulative_amount !== undefined) {
-      delete params.cumulative_amount_usd
-    }
-    if (params.tier_bonus_delta !== undefined) {
-      delete params.tier_bonus_delta_usd
-    }
-    if (params.wallet_credited !== undefined) {
-      delete params.wallet_credited_usd
+    for (const [formattedKey, usdKey] of [
+      ['amount_delta', 'amount_delta_usd'],
+      ['cumulative_amount', 'cumulative_amount_usd'],
+      ['tier_bonus_delta', 'tier_bonus_delta_usd'],
+      ['wallet_credited', 'wallet_credited_usd'],
+    ] as const) {
+      if (
+        params[formattedKey] === undefined &&
+        typeof params[usdKey] === 'number' &&
+        Number.isFinite(params[usdKey])
+      ) {
+        params[formattedKey] = `$${params[usdKey].toFixed(2)}`
+        delete params[usdKey]
+      } else if (params[formattedKey] !== undefined) {
+        delete params[usdKey]
+      }
     }
     if (typeof params.failure_reason === 'string') {
       params.failure_reason =
