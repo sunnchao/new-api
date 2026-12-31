@@ -333,6 +333,30 @@ it('shows mapped model names in full when inspecting a mobile model badge', asyn
   ).toBeVisible()
 })
 
+it('shows the client with older preferences and a dash on legacy records', () => {
+  const clientLog = {
+    ...log,
+    id: 2,
+    other: JSON.stringify({ client_name: 'Codex' }),
+  }
+  renderLogs({
+    admin: false,
+    logs: [clientLog, log],
+    visibility: { token_name: false },
+  })
+  expect(screen.getByRole('button', { name: 'Client: Codex' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Client: —' })).toBeVisible()
+})
+
+it('respects the client column visibility preference', () => {
+  const clientLog = {
+    ...log,
+    other: JSON.stringify({ client_name: 'Codex' }),
+  }
+  renderLogs({ logs: [clientLog], visibility: { client: false } })
+  expect(screen.queryByText('Codex')).not.toBeInTheDocument()
+})
+
 it('shows loading placeholders without displaying stale log fields', () => {
   renderLogs({ loading: true })
   expect(screen.getByRole('status', { name: 'Loading' })).toHaveAttribute(

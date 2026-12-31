@@ -154,12 +154,79 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, true, all[3]["success"])
 
 			t.Run("usage statistics", verifyLogStatsUserScope)
+			t.Run("request clients", verifyUsageLogClients)
 
 			t.Run("database outage", func(t *testing.T) {
 				verifyDatabaseOutageResponses(t, query)
 			})
 		})
 	}
+}
+
+func verifyUsageLogClients(t *testing.T) {
+	previousConsume, previousExport := common.LogConsumeEnabled, common.DataExportEnabled
+	common.LogConsumeEnabled, common.DataExportEnabled = true, false
+	t.Cleanup(func() { common.LogConsumeEnabled, common.DataExportEnabled = previousConsume, previousExport })
+	require.NoError(t, model.DB.AutoMigrate(&model.User{}))
+	require.NoError(t, model.DB.Create(&model.User{Id: 70, Username: "client-owner"}).Error)
+	for i, tc := range []struct {
+		ua, want string
+		failed   bool
+	}{
+		{"Mozilla/5.0 Chrome/131.0 codex_cli_rs/0.36.0 (private-data)", "Codex", false},
+		{"anthropic/JS 1.0 (claude-cli/2.0.1; external)", "Claude Code", true},
+		{"Mozilla/5.0 Chrome/132.0 CherryStudio/1.5.0 Electron/31.0", "Cherry Studio", false},
+		{"OpenAI/Python 1.60.0 python-httpx/0.27", "OpenAI SDK", false},
+		{"Mozilla/5.0 Chrome/131.0 Safari/537.36 Edg/131.0", "Edge", false},
+		{"Mozilla/5.0 (iPhone) Version/17.0 Safari/605.1", "Safari", false},
+		{"private-curl/9.0 secret", "", false},
+		{"", "", true},
+	} {
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		requestID := fmt.Sprintf("client-%d", i)
+		ctx.Set(common.RequestIdKey, requestID)
+		ctx.Set("username", "client-owner")
+		if tc.ua != "" {
+			ctx.Request.Header.Set("User-Agent", tc.ua)
+		}
+		service.CaptureUsageLogClient(ctx)
+		ctx.Request.Header.Set("User-Agent", "curl/8.1")
+		other := model.NewLogOther()
+		other.SetAdmin("use_channel", []string{"9"})
+		if tc.failed {
+			other.SetPublic("error_code", "private-code")
+			model.RecordErrorLog(ctx, 70, 9, "gpt-a", "test", "private failure", 1, 0, false, "default", other)
+		} else {
+			model.RecordConsumeLog(ctx, 70, model.RecordConsumeLogParams{ChannelId: 9, ModelName: "gpt-a", Other: other})
+		}
+		query := "request_id=" + requestID
+		own := callLogHandler(t, GetUserLogs, 70, common.RoleCommonUser, query)[0]
+		require.Equal(t, true, own["success"])
+		items := own["data"].(map[string]any)["items"].([]any)
+		require.Len(t, items, 1)
+		item := items[0].(map[string]any)
+		if tc.want != "" {
+			assert.JSONEq(t, common.MapToJsonStr(map[string]any{"client_name": tc.want}), item["other"].(string), tc.ua)
+		} else {
+			assert.NotContains(t, item["other"], "client_name", tc.ua)
+		}
+		assert.NotContains(t, item["content"], "private failure")
+		admin := callLogHandler(t, GetAllLogs, 3, common.RoleAdminUser, query)[0]
+		require.Equal(t, true, admin["success"])
+		adminItems := admin["data"].(map[string]any)["items"].([]any)
+		require.Len(t, adminItems, 1)
+		var metadata map[string]any
+		require.NoError(t, common.UnmarshalJsonStr(adminItems[0].(map[string]any)["other"].(string), &metadata))
+		assert.Contains(t, metadata, "admin_info")
+		assert.NotContains(t, metadata, "user_agent")
+		if tc.want != "" {
+			assert.Equal(t, tc.want, metadata["client_name"])
+		}
+	}
+	otherUser := callLogHandler(t, GetUserLogs, 2, common.RoleCommonUser, "request_id=client-0")[0]
+	require.Equal(t, true, otherUser["success"])
+	assert.Empty(t, otherUser["data"].(map[string]any)["items"])
 }
 
 func verifyLogStatsUserScope(t *testing.T) {

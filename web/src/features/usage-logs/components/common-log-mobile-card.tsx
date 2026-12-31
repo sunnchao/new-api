@@ -57,6 +57,7 @@ type FieldName =
   | 'model'
   | 'cost'
   | 'user'
+  | 'client'
   | 'channel'
   | 'request_ip'
   | 'token'
@@ -113,6 +114,11 @@ export function CommonLogMobileCard<TData>(props: {
       visible: props.cells.has('user') && !!log.username,
       sensitive: true,
     },
+    client: {
+      label: t('Client'),
+      value: props.cells.get('client')?.getValue<string>() || '—',
+      visible: props.cells.has('client'),
+    },
     channel: {
       label: t('Channel'),
       value: [log.channel_name, `#${log.channel}`].filter(Boolean).join(' '),
@@ -145,6 +151,7 @@ export function CommonLogMobileCard<TData>(props: {
       : undefined
   const metadata: FieldName[] = [
     'user',
+    'client',
     'channel',
     'request_ip',
     'token',

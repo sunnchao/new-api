@@ -21,6 +21,7 @@ import { GitBranch, Sparkles, KeyRound } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { TruncatedCell } from '@/components/data-table'
 import { GroupBadge } from '@/components/group-badge'
 import { StatusBadge, type StatusBadgeProps } from '@/components/status-badge'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
@@ -666,6 +667,22 @@ export function useCommonLogsColumns(
         }
       )
     }
+
+    columns.push({
+      id: 'client',
+      header: t('Client'),
+      accessorFn: (row) => {
+        const name = parseLogOther(row.other)?.client_name
+        return typeof name === 'string' ? name.trim() : ''
+      },
+      cell: ({ getValue }) => (
+        <TruncatedCell className='text-muted-foreground max-w-[130px] text-sm'>
+          {getValue<string>() || '—'}
+        </TruncatedCell>
+      ),
+      meta: { label: t('Client') },
+      size: 130,
+    })
 
     columns.push({
       accessorKey: 'token_name',

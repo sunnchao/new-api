@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
 
 // logFilterFromQuery reads the log search shared by the log list and the log
@@ -90,7 +91,11 @@ func GetUserLogs(c *gin.Context) {
 	}
 	for _, log := range logs {
 		if log.Type == model.LogTypeError {
+			client := gjson.Get(log.Other, "client_name").Str
 			log.Other = ""
+			if client != "" {
+				log.Other = common.MapToJsonStr(map[string]any{"client_name": client})
+			}
 			log.Content = "请求失败,如果多次出现，请联系客服"
 		}
 	}

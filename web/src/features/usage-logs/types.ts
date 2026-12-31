@@ -262,6 +262,7 @@ export interface LogOtherData {
     success?: boolean
     params?: Record<string, string>
   }
+  client_name?: string
   // Login audit fields (type=7); visible to the log owner
   login_method?: string
   user_agent?: string
