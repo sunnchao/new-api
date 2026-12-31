@@ -23,7 +23,11 @@ import type { PermissionResourceDef } from '@/lib/admin-permissions'
 import dayjs from '@/lib/dayjs'
 import { ROLE } from '@/lib/roles'
 
-import { renderAuditContent } from '../../lib/format'
+import {
+  formatTopupCampaignMatchedTier,
+  renderAuditContent,
+  translateTopupCampaignFailureReason,
+} from '../../lib/format'
 import { buildQuotaAuditOperation } from '../../lib/quota-audit-operation'
 import type { LogOtherData } from '../../types'
 import type { AuditLog } from '../api'
@@ -134,6 +138,24 @@ export function auditFieldLabel(key: string, t: TFunction): string {
       return t('Username')
     case 'target_user_id':
       return t('User ID')
+    case 'campaign_key':
+      return t('Campaign key')
+    case 'target_username':
+      return t('Target username')
+    case 'amount_delta':
+      return t('Recorded amount')
+    case 'cumulative_amount':
+      return t('Cumulative top-up')
+    case 'matched_tier':
+      return t('Auto-matched tier')
+    case 'tier_bonus_delta':
+      return t('Tier bonus delta')
+    case 'wallet_credited':
+      return t('Actual balance credit')
+    case 'grant_bonus':
+      return t('Grant tier bonus')
+    case 'reason':
+      return t('Reason')
     case 'plan_id':
       return t('Plan ID')
     case 'plan_title':
@@ -571,6 +593,44 @@ export function buildAuditDetails(
     }
     params.failure_reason =
       reasons[params.failure_reason] ?? params.failure_reason
+  }
+  if (
+    action === 'topup_campaign.tier_adjust' ||
+    action === 'topup_campaign.tier_adjust_grant'
+  ) {
+    if (
+      params.matched_tier !== undefined ||
+      params.matched_tier_index !== undefined ||
+      params.target_tier_index !== undefined
+    ) {
+      params.matched_tier = formatTopupCampaignMatchedTier(params, t)
+      delete params.matched_tier_index
+      delete params.target_tier_index
+    }
+    if (
+      params.amount_delta === undefined &&
+      typeof params.amount_delta_usd === 'number' &&
+      Number.isFinite(params.amount_delta_usd)
+    ) {
+      params.amount_delta = `$${params.amount_delta_usd.toFixed(2)}`
+      delete params.amount_delta_usd
+    } else if (params.amount_delta !== undefined) {
+      delete params.amount_delta_usd
+    }
+    if (params.cumulative_amount !== undefined) {
+      delete params.cumulative_amount_usd
+    }
+    if (params.tier_bonus_delta !== undefined) {
+      delete params.tier_bonus_delta_usd
+    }
+    if (params.wallet_credited !== undefined) {
+      delete params.wallet_credited_usd
+    }
+    if (typeof params.failure_reason === 'string') {
+      params.failure_reason =
+        translateTopupCampaignFailureReason(params.failure_reason, t) ??
+        params.failure_reason
+    }
   }
   if (
     action === 'channel.status_update_batch' &&
