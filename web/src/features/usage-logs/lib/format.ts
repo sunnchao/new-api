@@ -676,6 +676,191 @@ export function logTokenName(
     : log.token_name
 }
 
+const TOPUP_CAMPAIGN_FAILURE_REASONS: Record<string, string> = {
+  invalid_parameters: 'Invalid parameters',
+  campaign_disabled: 'Top-up campaign is currently disabled',
+  period_not_found: 'Campaign period not found',
+  period_not_started:
+    'This campaign period has not started yet and cannot be adjusted',
+  period_ended: 'This campaign period has already ended and cannot be adjusted',
+  invalid_amount:
+    'Adjustment amount must be greater than 0 and cannot exceed 1,000,000 USD',
+  reason_too_long: 'Reason cannot exceed 200 characters',
+  target_not_found: 'Target user not found',
+  not_whitelisted: "User is not in this campaign period's whitelist",
+  quota_limit_exceeded: 'Wallet quota limit exceeded',
+  database_error: 'Failed to adjust user tier',
+}
+
+function parseNonNegativeTierIndex(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
+    return value
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (/^\d+$/.test(trimmed)) {
+      const parsed = Number.parseInt(trimmed, 10)
+      if (Number.isSafeInteger(parsed) && parsed >= 0) return parsed
+    }
+  }
+  return null
+}
+
+function displayAuditValue(value: unknown): string | null {
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    return trimmed ? trimmed : null
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value)
+  }
+  return null
+}
+
+function displayAuditUSD(
+  formattedValue: unknown,
+  numericUSDValue: unknown
+): string | null {
+  const formatted = displayAuditValue(formattedValue)
+  if (formatted !== null) return formatted
+  if (typeof numericUSDValue === 'number' && Number.isFinite(numericUSDValue)) {
+    return `$${numericUSDValue.toFixed(2)}`
+  }
+  return null
+}
+
+/**
+ * Localize the matched tier label for a top-up campaign adjustment audit log,
+ * supporting both v2 (`matched_tier_index` / `matched_tier`) and legacy
+ * `59284974e` (`target_tier_index`) payloads.
+ */
+export function formatTopupCampaignMatchedTier(
+  params: Record<string, unknown>,
+  t: (key: string, opts?: Record<string, unknown>) => string
+): string {
+  const tierIndex =
+    parseNonNegativeTierIndex(params.matched_tier_index) ??
+    parseNonNegativeTierIndex(params.target_tier_index)
+  if (tierIndex !== null) {
+    return tierIndex > 0
+      ? t('Tier {{index}}', { index: tierIndex })
+      : t('No tier yet')
+  }
+  if (typeof params.matched_tier === 'string') {
+    const trimmed = params.matched_tier.trim()
+    if (trimmed === 'No tier yet') return t('No tier yet')
+    const match = /^Tier\s+(\d+)$/i.exec(trimmed)
+    if (match) {
+      const parsed = Number.parseInt(match[1], 10)
+      if (Number.isSafeInteger(parsed) && parsed > 0) {
+        return t('Tier {{index}}', { index: parsed })
+      }
+    }
+    if (trimmed) return trimmed
+  }
+  return t('No tier yet')
+}
+
+/**
+ * Translate a backend `topup_campaign.tier_adjust` failure_reason code into
+ * localized UI copy.
+ */
+export function translateTopupCampaignFailureReason(
+  value: unknown,
+  t: (key: string, opts?: Record<string, unknown>) => string
+): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  const key = TOPUP_CAMPAIGN_FAILURE_REASONS[trimmed]
+  return key ? t(key) : trimmed
+}
+
+function renderTopupCampaignAuditContent(
+  action: string,
+  rawParams: Record<string, unknown>,
+  success: boolean,
+  t: (key: string, opts?: Record<string, unknown>) => string
+): string {
+  const campaignKey = displayAuditValue(rawParams.campaign_key)
+  const targetUserId = displayAuditValue(rawParams.target_user_id)
+  const amountDelta = displayAuditUSD(
+    rawParams.amount_delta,
+    rawParams.amount_delta_usd
+  )
+  const reason =
+    typeof rawParams.reason === 'string' ? rawParams.reason.trim() : ''
+
+  if (!success) {
+    const headline = t('Failed to adjust user tier')
+    const parts: string[] = [headline]
+    if (campaignKey && targetUserId) {
+      parts.push(`${campaignKey} (ID: ${targetUserId})`)
+    } else if (campaignKey) {
+      parts.push(campaignKey)
+    } else if (targetUserId) {
+      parts.push(`ID: ${targetUserId}`)
+    }
+    if (amountDelta !== null) {
+      parts.push(amountDelta)
+    }
+    const failureReason = translateTopupCampaignFailureReason(
+      rawParams.failure_reason,
+      t
+    )
+    if (failureReason && failureReason !== headline) {
+      parts.push(failureReason)
+    }
+    const rendered = parts.join(' · ')
+    return reason ? `${rendered} (${reason})` : rendered
+  }
+
+  const notRecorded = t('Not recorded')
+  const targetUsername = displayAuditValue(rawParams.target_username)
+  const cumulativeAmount = displayAuditUSD(
+    rawParams.cumulative_amount,
+    rawParams.cumulative_amount_usd
+  )
+  const tierBonusDelta = displayAuditUSD(
+    rawParams.tier_bonus_delta,
+    rawParams.tier_bonus_delta_usd
+  )
+  const walletCredited = displayAuditUSD(
+    rawParams.wallet_credited,
+    rawParams.wallet_credited_usd
+  )
+  const quota = displayAuditValue(rawParams.quota) ?? walletCredited
+  const matchedTier = formatTopupCampaignMatchedTier(rawParams, t)
+
+  const templateParams: Record<string, string> = {
+    campaign_key: campaignKey ?? notRecorded,
+    target_username: targetUsername ?? notRecorded,
+    target_user_id: targetUserId ?? notRecorded,
+    amount_delta: amountDelta ?? notRecorded,
+    cumulative_amount: cumulativeAmount ?? notRecorded,
+    matched_tier: matchedTier,
+    tier_bonus_delta: tierBonusDelta ?? notRecorded,
+    quota: quota ?? notRecorded,
+  }
+
+  let selectedTemplate = AUDIT_TEMPLATES[action]
+  if (cumulativeAmount === null) {
+    if (action === 'topup_campaign.tier_adjust_grant') {
+      selectedTemplate =
+        'Adjusted top-up campaign {{campaign_key}} to {{matched_tier}} and granted {{quota}} bonus for user {{target_username}} (ID: {{target_user_id}})'
+    } else if (amountDelta !== null || tierBonusDelta !== null) {
+      selectedTemplate =
+        'Adjusted top-up campaign {{campaign_key}} to {{matched_tier}} for user {{target_username}} (ID: {{target_user_id}}, amount delta: {{amount_delta}}, tier bonus marked: {{tier_bonus_delta}})'
+    } else {
+      selectedTemplate =
+        'Adjusted top-up campaign {{campaign_key}} to {{matched_tier}} for user {{target_username}} (ID: {{target_user_id}})'
+    }
+  }
+
+  const rendered = t(selectedTemplate, templateParams)
+  return reason ? `${rendered} (${reason})` : rendered
+}
+
 /**
  * Render the localized content of an operation log from its structured
  * `other.op` descriptor. Returns null when the log has no recognized action,
@@ -716,31 +901,18 @@ export function renderAuditContent(
   if (quotaOperation) {
     return `${quotaOperation.summary} · ${quotaOperation.description}`
   }
-  const params = { ...op.params }
-  const isTopupCampaignAdjust =
+  if (
     op.action === 'topup_campaign.tier_adjust' ||
     op.action === 'topup_campaign.tier_adjust_grant'
-  if (isTopupCampaignAdjust) {
-    let rawTierIndex = 0
-    if (typeof params.matched_tier_index === 'number') {
-      rawTierIndex = params.matched_tier_index
-    } else if (typeof params.target_tier_index === 'number') {
-      rawTierIndex = params.target_tier_index
-    }
-    params.matched_tier =
-      rawTierIndex > 0
-        ? t('Tier {{index}}', { index: rawTierIndex })
-        : t('No tier yet')
-  }
-  const rendered = t(template, params)
-  if (
-    isTopupCampaignAdjust &&
-    typeof op.params?.reason === 'string' &&
-    op.params.reason.trim()
   ) {
-    return `${rendered} (${op.params.reason.trim()})`
+    return renderTopupCampaignAuditContent(
+      op.action,
+      op.params ?? {},
+      other?.audit_info?.success !== false,
+      t
+    )
   }
-  return rendered
+  return t(template, { ...op.params })
 }
 
 function toNonNegativeFiniteNumber(value: number | undefined): number {

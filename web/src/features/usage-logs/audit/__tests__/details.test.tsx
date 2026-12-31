@@ -30,6 +30,7 @@ import type { ReactElement } from 'react'
 import { I18nextProvider } from 'react-i18next'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import en from '@/i18n/locales/en.json'
 import zh from '@/i18n/locales/zh.json'
 import type { PermissionResourceDef } from '@/lib/admin-permissions'
 import { api } from '@/lib/api'
@@ -959,4 +960,156 @@ it('does not load scope labels for other records', async () => {
   const get = vi.spyOn(api, 'get')
   await openDetails()
   expect(get).not.toHaveBeenCalled()
+})
+
+it('localizes successful topup campaign adjustment details without raw duplicate fields', async () => {
+  const i18n = createInstance()
+  await i18n.init({
+    lng: 'zh',
+    fallbackLng: 'en',
+    nsSeparator: false,
+    resources: { en, zh },
+    interpolation: { escapeValue: false },
+  })
+  const campaignEntry: AuditLog = {
+    ...entry,
+    action: 'topup_campaign.tier_adjust',
+    content: '',
+    other: {
+      admin_info: {
+        admin_id: 1,
+        admin_username: 'root',
+        admin_role: 100,
+        auth_method: 'session',
+      },
+      op: {
+        action: 'topup_campaign.tier_adjust',
+        params: {
+          campaign_key: 'yuandan-2027',
+          target_username: 'block',
+          target_user_id: 4,
+          amount_delta: '$200.00',
+          amount_delta_usd: 200,
+          cumulative_amount: '$350.00',
+          cumulative_amount_usd: 350,
+          matched_tier_index: 2,
+          matched_tier: 'Tier 2',
+          tier_bonus_delta: '$40.00',
+          tier_bonus_delta_usd: 40,
+          wallet_credited: '$0.00',
+          wallet_credited_usd: 0,
+          grant_bonus: false,
+          reason: 'manual sync',
+        },
+      },
+    },
+  }
+  const detail = buildAuditDetails(campaignEntry, i18n.t)
+  expect(detail.summary).not.toContain('{{')
+  expect(detail.summary).not.toContain('}}')
+  expect(detail.summary).toContain('第 2 档')
+  expect(detail.summary).toContain('manual sync')
+
+  const fieldMap = new Map(detail.fields.map((f) => [f.label, f.value]))
+  expect(fieldMap.get('活动标识')).toBe('yuandan-2027')
+  expect(fieldMap.get('目标用户名')).toBe('block')
+  expect(fieldMap.get('记录金额')).toBe('$200.00')
+  expect(fieldMap.get('累计充值')).toBe('$350.00')
+  expect(fieldMap.get('自动匹配档位')).toBe('第 2 档')
+  expect(fieldMap.get('档位奖励差额')).toBe('$40.00')
+  expect(fieldMap.get('本次实际发放余额')).toBe('$0.00')
+  expect(fieldMap.get('同步发放档位奖励')).toBe(false)
+  expect(fieldMap.get('原因')).toBe('manual sync')
+  expect(fieldMap.has('matched_tier_index')).toBe(false)
+  expect(fieldMap.has('amount_delta_usd')).toBe(false)
+  expect(fieldMap.has('cumulative_amount_usd')).toBe(false)
+  expect(fieldMap.has('tier_bonus_delta_usd')).toBe(false)
+  expect(fieldMap.has('wallet_credited_usd')).toBe(false)
+
+  renderWithQueryClient(
+    <I18nextProvider i18n={i18n}>
+      <AuditLogDetailsDialog entry={campaignEntry} />
+    </I18nextProvider>
+  )
+  await userEvent.click(screen.getByRole('button', { name: '详情' }))
+  const dialog = await screen.findByRole('dialog', { name: '日志详情' })
+  expect(dialog).not.toHaveTextContent(/\{\{|\}\}/)
+  expect(within(dialog).getByText('活动标识')).toBeVisible()
+  expect(within(dialog).getByText('第 2 档')).toBeVisible()
+})
+
+it('localizes failed topup campaign adjustment details without leaking placeholders', async () => {
+  const i18n = createInstance()
+  await i18n.init({
+    lng: 'zh',
+    fallbackLng: 'en',
+    nsSeparator: false,
+    resources: { en, zh },
+    interpolation: { escapeValue: false },
+  })
+  const detail = buildAuditDetails(
+    {
+      ...entry,
+      action: 'topup_campaign.tier_adjust',
+      success: false,
+      content: 'Failed top-up campaign tier adjustment',
+      other: {
+        op: {
+          action: 'topup_campaign.tier_adjust',
+          params: {
+            target_user_id: 4,
+            campaign_key: 'yuandan-2027',
+            amount_delta_usd: 100,
+            grant_bonus: false,
+            failure_reason: 'not_whitelisted',
+          },
+        },
+      },
+    },
+    i18n.t
+  )
+  expect(detail.summary).not.toContain('{{')
+  expect(detail.summary).not.toContain('}}')
+  expect(detail.summary).toContain('调整用户档位失败')
+  expect(detail.summary).toContain('该用户不在此活动期的白名单内')
+  const fieldMap = new Map(detail.fields.map((f) => [f.label, f.value]))
+  expect(fieldMap.get('记录金额')).toBe('$100.00')
+  expect(fieldMap.get('失败原因')).toBe('该用户不在此活动期的白名单内')
+  expect(fieldMap.has('amount_delta_usd')).toBe(false)
+})
+
+it('localizes legacy 59284974e topup campaign adjustment details without cumulative_amount', async () => {
+  const i18n = createInstance()
+  await i18n.init({
+    lng: 'zh',
+    fallbackLng: 'en',
+    nsSeparator: false,
+    resources: { en, zh },
+    interpolation: { escapeValue: false },
+  })
+  const detail = buildAuditDetails(
+    {
+      ...entry,
+      action: 'topup_campaign.tier_adjust',
+      content: '',
+      other: {
+        op: {
+          action: 'topup_campaign.tier_adjust',
+          params: {
+            campaign_key: 'yuandan-2027',
+            target_username: 'block',
+            target_user_id: 4,
+            target_tier_index: 2,
+          },
+        },
+      },
+    },
+    i18n.t
+  )
+  expect(detail.summary).not.toContain('{{')
+  expect(detail.summary).not.toContain('}}')
+  expect(detail.summary).toContain('第 2 档')
+  const fieldMap = new Map(detail.fields.map((f) => [f.label, f.value]))
+  expect(fieldMap.get('自动匹配档位')).toBe('第 2 档')
+  expect(fieldMap.has('target_tier_index')).toBe(false)
 })
