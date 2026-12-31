@@ -1319,3 +1319,84 @@
       - 4 个引用双架构标签均为 `org.opencontainers.image.version=v1.1.233`、`org.opencontainers.image.revision=1282c98e53b907fffd236d2ce5c8bb1e124e15af`。
   - `Release (Linux, macOS, Windows)` — run `52947105787`（https://github.com/sunnchao/new-api/actions/runs/52947105787）：部分成功（整体 `failure`，总耗时 `15m02s`）。`Linux Release`（job `163927295744`，`4m09s`，含 amd64 无 AVX 启动校验与 arm64）与 `Windows Release`（job `163927296136`，`5m11s`）均一次性成功并发布至 `v1.1.233` Release（https://github.com/sunnchao/new-api/releases/tag/v1.1.233，发布于 `2026-12-31T10:25:07Z`，含 6 个附件：`new-api-v1.1.233`、`new-api-arm64-v1.1.233`、`new-api-v1.1.233.exe`、`checksums-linux.txt`、`checksums-windows.txt` 与 `THIRD-PARTY-LICENSES.md`）；`macOS Release`（job `163927296159`）因 GitHub 托管 macOS arm64 runner 容量不足未分配到机器（`steps: 0`，`10:21:03Z -> 10:36:04Z`，满 `15m01s` 后 `cancelled`，报错 `The job was not acquired by Runner of type hosted even after multiple attempts`，附注 `Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.`），待容量恢复后可执行 `gh run rerun 52947105787 -R sunnchao/new-api --failed` 补齐 macOS 产物。
   - `Build Electron App` — run `52947104950`（https://github.com/sunnchao/new-api/actions/runs/52947104950）：整体 `success`（总耗时 `7m24s`；`build (windows-latest)` job `163927293771` `7m07s`，已生成 workflow artifact `windows-build`，ID `18322602110`、`277669747` bytes、`sha256:93528c1ca8bd96b5ac8eab485153eeae526666c4ef46432cf789299a71f24e9c`；`release` job `163930647562` `0m08s`，日志显示 `Pattern 'windows-build/*' does not match any files`，产物仅保留在 Actions artifact 中，未出现在 GitHub Release 的 6 个附件列表中，与 `v1.1.230`–`v1.1.232` 既有行为一致）。
+
+### 2026-12-31 — 合并 upstream/main 到 main_sunnchao（版本 v1.1.234）
+
+#### 基本轨迹
+
+- 合并提交：`dcfb9031f`（`dcfb9031fb8cc851c2ba56bdcc4e62308a9e59b2`） — `Merge upstream/main into main_sunnchao`
+- 合并前本地 HEAD / `origin/main_sunnchao`：`d9fc27fca`（`docs: record v1.1.233 workflow results in merge SOP`）
+- 上游 HEAD：`37faadbab`（`37faadbab7d2b6ea75bafe6dea8745b8ca2e112b`，`feat(doubao): add BytePlus model names (#8857)`）
+- merge-base：`ad9c70abc`（`ad9c70abc23b8bc2f838f54c0e35147147c520fd`）
+- 上一次上游同步：`ab77d65da`（将 `ad9c70abc` 合入本地 `7f2cb6824`）
+- 合并前本地独有提交（自上次上游同步以来，first-parent）：
+  - `d4876795a` `docs: record v1.1.233 upstream merge in merge SOP`
+  - `1282c98e5` `chore(release): bump version to v1.1.233`
+  - `d9fc27fca` `docs: record v1.1.233 workflow results in merge SOP`
+- 上游新增提交：9 个，涉及 48 个文件，`+2403 / -165`
+- 合并提交相对本地第一父提交：48 个文件，`+2421 / -184`
+- 上游最新 Tag / Release：仍为 `v1.0.0-rc.53`（无新 Tag / Release）
+
+#### 上游提交清单（`ad9c70abc..37faadbab`）
+
+- `01e690421` Merge commit from fork（收紧上游请求目标相对路径与 base URL 拼接，防 scheme/authority/协议相对斜杠注入）
+- `e9bff9318` Merge commit from fork（Epay RSA / epay2 改为服务端下单验签并补全回调与发起开关校验）
+- `cd17b9113` Merge commit from fork（模型路径防穿越/双重编码/动作白名单校验、入口剥离 `?key=` 凭据并脱敏日志、各渠道适配器按段编码）
+- `0c57f9301` perf(relay): avoid redundant inline media copies during Responses token estimation (#8910)
+- `7d626581e` fix(relay): skip empty Claude text blocks in chat conversion (#8716)
+- `a402a4286` fix(security): keep access token dialog hidden while verified write completes (#8908)
+- `4ef3f2798` fix(system-tasks): fail running tasks that have no lock row (#8887)
+- `1d25443b3` fix(doubao): allow 4k for seedance 2.5 (#8856)
+- `37faadbab` feat(doubao): add BytePlus model names (#8857)
+
+#### 冲突文件与解决方案
+
+| 文件 | 解决方案 |
+| --- | --- |
+| `relay/mjproxy_handler.go` | 合并 `getMjRequestPath`：采用上游 `strings.Cut(rawTarget, "?")` 先拆分路径与查询串以安全改写 `/mj-` 前缀且不破坏查询串中的 `/mj/` 与原始参数顺序/编码，同时保留本地剥离内部 `mj_model` 查询参数逻辑（使用 `strings.SplitSeq` + `url.QueryUnescape` 仅剔除 `mj_model` 键值对，移除后无剩余参数时不保留尾部 `?`），并在 `relay/relay_task_test.go` 的 `TestGetMjRequestPathPreservesQueryAndBaseHost` 补充两条 `mj_model` 剥离回归用例。 |
+
+- 其余 12 个本地与上游重叠的文件均自动合并通过（0 个内容冲突）。
+
+#### 合并复核说明
+
+- 本次合并涉及计费/令牌估算（`relay/request_billing.go`、`relay/helper/valid_request.go`、`relay/relay_task.go`、`relay/common/relay_info.go`）、豆包任务插件（`plugins/tasks/doubao/plugin.js`）、数据库系统任务锁清理（`model/system_task.go`）以及安全与支付前端组件，已按门禁完整查阅 `.agents/rules/billing.md`、`pluginkit/v1.md`、`web/AGENTS.md` 以及 `.agents/skills/{shadcn-ui,vercel-react-best-practices}/SKILL.md`。
+- **重点核查 `e9bff9318`（Epay RSA / epay2 安全加固）与本地充值加赠活动/支付定制的交叉点**：
+  - `controller/topup.go`（与上游无本地差异）：`RequestEpay` 补齐 `isPaymentComplianceConfirmed()` 与 `isEpayTopUpEnabled()` 前置拦截，改为先落盘 pending `TopUp` 订单再调用 `startEpayPurchase`（RSA 模式下服务端直连 `/api/pay/create` 且禁重定向、验签与 URL 协议校验后仅返回 jump URL 和空参数映射；确定失败标记订单 `failed`，传输不确定错误保持 `pending` 以便对账）。`EpayNotify` 及 `model/topup.go` 的 `RechargeEpay` / `ManualCompleteTopUp` 均未改变，6 处本地 `GrantTopupCampaignBonus` 充值加赠钩子完整保留，且 `TestTopupCallbackFlow*`、`TestTopupCampaign*`、`TestTokenTopUpSettlement`、`TestEpayRSAModeCreatesOrdersServerSide` 与 `TestEpayCallbacksRejectedWhenDisabled` 全部通过。
+  - `controller/subscription_payment_epay.go`（自动合并重叠文件）：完整保留本地 `SubscriptionEpayNotify` 与 `SubscriptionEpayReturn` 中向 `model.CompleteSubscriptionOrder` 传入的第 5 参数 `c.ClientIP()`，同时合入上游 `startEpayPurchase` 服务端下单、不确定传输错误保留订单 pending，以及 `SubscriptionEpayNotify`/`SubscriptionEpayReturn` 的 `isEpayWebhookEnabled()` 开关校验。
+  - 前端支付（`web/src/features/wallet/lib/payment.ts`、`use-payment.ts`、`web/src/features/subscriptions/components/dialogs/subscription-purchase-dialog.tsx`）：三处均无本地差异，合入上游 `isSafePaymentRedirectUrl`、`submitPaymentForm` 空参数走 `window.location.assign` 避免异步后弹窗拦截、以及订阅购买弹窗复用 `submitPaymentForm`；新增的 4 条提示键在全部 7 个语种 locale 文件（各 8102 键）中均已存在。
+- 其余 11 个自动合并重叠文件核查均无语义回退：
+  - `AGENTS.md`：保留本地 `Feature-local frontend i18n` 规则，合入上游请求目标与 base URL 拼接安全约定。
+  - `constant/context_key.go`：保留本地自定义上下文键，新增 `ContextKeyGeminiQueryKey`。
+  - `middleware/auth.go`：保留本地 `#` 令牌分隔、订阅专属分组放行（`IsGroupUnlockedBySubscription`）、`token_mj_model` / `ContextKeyBackupTokenGroup` 与 `MjAuth()`，合入入口剥离 Gemini `?key=` 查询凭据与 `RequestURI` 更新。
+  - `middleware/distributor.go`：保留本地订阅分组放行与 `TokenBackupGroup`，合入 `ParseGeminiModelActionURL` 与 `ParseEngineEmbeddingsModelURL` 路径校验。
+  - `relay/channel/gemini/adaptor.go` / `relay/channel/openai/adaptor.go`：分别保留本地 4K/8K `imageSize` 映射与 `PassThroughHeaderEnabled` 请求头透传，合入 `common.EncodeModelPath` 按段编码。
+  - `relay/common/relay_info.go`：保留本地 `SubscriptionBillingMode`，合入 `SanitizeURLForLog`、`RequestRelativeURL` 及 `/pg` 路径规范化。
+  - `relay/helper/valid_request.go`：保留本地图片 multipart `resolution` 解析，合入 Gemini 动作白名单校验。
+  - `relay/relay_task.go`：保留本地任务表达式 `ExpressionGroup: info.UsingGroup` 与 `BillingGroup`，合入 `c.Request.URL.Path` 路由前缀判断。
+  - `router/relay-router.go` / `router/web-router.go`：分别保留本地 `GroupClientRestriction()` / `MjAuth()` 与 Sub2API consent 安全响应头，合入 `ContextKeyGeminiQueryKey` 检测与 `c.Request.URL.Path` 前缀匹配。
+- 全量变更清单可用 `git diff --name-status d9fc27fca dcfb9031f` 追溯。
+
+#### 验证结果
+
+- 格式与空白：`gofmt -l`（所有变更 `.go` 文件）、`git diff --check`、`git diff --cached --check` 均通过，全仓无冲突标记；4 条新增引用的支付/提示键在 7 语种 locale JSON（各 `8102` 键）中缺失数均为 `0`。
+- 独立子模块（`GOWORK=off`，Go `1.26.12`）：
+  - `relaykit`：`go build ./... && go test ./... -count=1` 全部子包通过（含 `relaykit/dto` `0.998s`、`claude_messages` `0.979s` 等）。
+  - `pluginkit`：`go build ./... && go test ./... -count=1` 通过（`2.535s`）。
+  - `tokenkit`：`go build ./... && go test ./... -count=1` 通过（`0.724s`）。
+- 根模块编译：`go build ./... && go test ./... -run '^$' -count=1` 全部包编译通过（前端生产构建先行完成，无 `web/dist` 竞态）。
+- 定向与包 Go 测试（均退出码 0）：
+  - `go test ./common ./middleware ./plugins ./relay/common ./relay/helper ./relay/channel/baidu ./relay/channel/cloudflare ./relay/channel/gemini ./relay/channel/newapi ./relay/channel/openai ./relay/channel/replicate ./relay/channel/sub2api ./relay/channel/vertex ./relay ./router . -count=1`：全部通过（`common` `1.560s`、`middleware` `2.707s`、`plugins` `1.849s`、`relay/common` `0.547s`、`relay/helper` `3.671s`、`gemini` `0.949s`、`openai` `1.050s`、`sub2api` `0.969s`、`vertex` `0.879s`、`relay` `1.060s`、`router` `10.062s`、根包 `0.777s`）。
+  - `go test ./controller -run 'TestEpay|TestPayment|TestTopUp|TestTopup|TestSubscription|TestStripe|TestWaffo|TestPancake' -count=1`：全部通过（`5.696s`，含 `TestEpayRSAModeCreatesOrdersServerSide`、`TestEpayCallbacksRejectedWhenDisabled`、`TestTopupCallbackFlow*`、`TestTokenTopUpSettlement`、`TestTopupCampaign*`）。
+  - `go test ./model -run 'Test.*SystemTask|Test.*TopUp|Test.*Topup|Test.*Subscription' -count=1`：全部通过（`0.704s`）。
+- 真实三库验证（SQLite `3.50.4`、临时 OrbStack 容器 MySQL `8.4.13` 与 PostgreSQL `18.7`；测毕已清理全部临时容器 `newapi-merge-mysql-234` 与 `newapi-merge-pg-234` 并确认无残留）：
+  - `go test ./model -run 'TestExpireStaleSystemTaskLocksFailsLocklessRunDatabaseMatrix|TestPlannedSystemTaskDatabaseMatrix|TestSystemTaskHistoryDatabaseMatrix' -v -count=1`：三库全部通过（`3.011s`；`TestExpireStaleSystemTaskLocksFailsLocklessRunDatabaseMatrix` SQLite `0.00s` / MySQL `0.77s` / PostgreSQL `0.26s`；`TestPlannedSystemTaskDatabaseMatrix` SQLite `0.00s` / MySQL `0.61s` / PostgreSQL `0.18s`；`TestSystemTaskHistoryDatabaseMatrix` SQLite `0.00s` / MySQL `0.42s` / PostgreSQL `0.16s`）。
+- 前端校验与构建：
+  - `cd web && bunx oxfmt -c .oxfmtrc.json --check`（8 个变更 TS/TSX 文件）：全部通过（`208ms`）。
+  - `cd web && bunx oxlint -c .oxlintrc.json`（8 个变更 TS/TSX 文件）：`0 warnings`、`2 errors`，均为 `HEAD` 未改动行既有基线（`subscription-purchase-dialog.tsx:74:7` `react(set-state-in-effect)` 与 `access-tokens-card.tsx:92:15` `react(purity)` `Date.now()`）。
+  - `cd web && bun check -b`：`103` 条既有 TS 错误，与 `v1.1.229`–`v1.1.233` 基线完全一致，本次变更文件无新增 TS 错误。
+  - Vitest（受影响测试套）：`access-token-create-dialog.test.tsx` `9/9` 通过、`payment.test.ts` `6/6` 通过、`payment-icons.test.tsx` `4/4` 通过、`use-payment.test.ts` `4/4` 通过、`recharge-minimum.test.tsx` `3/3` 通过、`copy.test.tsx` `4/4` 通过、`access-tokens-card.test.tsx` `15/17` 通过（含上游新增用例 `keeps the edit dialog hidden while saving verified permission changes`；其余 2 项失败均为 `HEAD` 既有基线 `TypeError: getPageNumbers is not a function`，`DataTablePagination` 受 `web/src/lib/utils.js` 遮蔽影响；`scheduled-subscription.test.ts` 使用 `node:test`，标准输出 `3/3` 通过）。
+  - 生产构建：`cd web && DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION=v1.1.234 bun run build` 通过（`5.41s`，总计 `69158.5 kB`，gzip `21517.4 kB`）。
+
+#### 发布与工作流
+
+- 版本：`v1.1.234`（待提交 `VERSION`、推送 tag 并监测 GitHub Actions 结果后回填）。
