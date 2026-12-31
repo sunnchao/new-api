@@ -44,6 +44,12 @@ func SetApiRouter(router *gin.Engine) {
 		//apiRouter.GET("/midjourney", controller.GetMidjourney)
 		apiRouter.GET("/home_page_content", controller.GetHomePageContent)
 		apiRouter.GET("/topup/campaign", middleware.TryUserAuth(), middleware.DisableCache(), controller.GetTopupCampaign)
+		topupCampaignAdminRoute := apiRouter.Group("/topup/campaign/admin")
+		topupCampaignAdminRoute.Use(middleware.DisableCache(), middleware.RootAuth())
+		{
+			topupCampaignAdminRoute.GET("/user-progress", controller.AdminGetUserTopupCampaignProgress)
+			topupCampaignAdminRoute.POST("/adjust-tier", controller.AdminAdjustUserTopupCampaignTier)
+		}
 		apiRouter.GET("/pricing", middleware.DisableCache(), middleware.HeaderNavModuleAuth("pricing"), controller.GetPricing)
 		perfMetricsRoute := apiRouter.Group("/perf-metrics")
 		perfMetricsRoute.Use(middleware.DisableCache(), middleware.HeaderNavModulePublicOrUserAuth("pricing"))

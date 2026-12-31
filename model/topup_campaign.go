@@ -1,11 +1,19 @@
 package model
 
 import (
+	"errors"
+	"math"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	sqlitedriver "github.com/glebarez/go-sqlite"
+	"github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/shopspring/decimal"
 
 	"gorm.io/gorm"
 )
@@ -15,6 +23,27 @@ const (
 	TopupCampaignSourceTopUp = "topup"
 	// TopupCampaignSourceRedemption marks an event credited by a redemption code.
 	TopupCampaignSourceRedemption = "redemption"
+	// TopupCampaignSourceAdmin marks an event created by an admin tier adjustment.
+	TopupCampaignSourceAdmin = "admin"
+
+	maxAdminTopupCampaignReasonRunes = 200
+	maxAdminTopupCampaignEvents      = 50
+	maxAdminSourceIDAttempts         = 32
+)
+
+var (
+	ErrTopupCampaignDisabled           = common.NewMessage("Top-up campaign is currently disabled")
+	ErrTopupCampaignPeriodNotFound     = common.NewMessage("Campaign period not found")
+	ErrTopupCampaignPeriodNotStarted   = common.NewMessage("This campaign period has not started yet and cannot be adjusted")
+	ErrTopupCampaignPeriodEnded        = common.NewMessage("This campaign period has already ended and cannot be adjusted")
+	ErrTopupCampaignInvalidAmount      = common.NewMessage("Adjustment amount must be greater than 0 and cannot exceed 1,000,000 USD")
+	ErrTopupCampaignReasonTooLong      = common.NewMessage("Reason cannot exceed 200 characters")
+	ErrTopupCampaignUserNotFound       = common.NewMessage("User does not exist")
+	ErrTopupCampaignUserNotWhitelisted = common.NewMessage("User is not in this campaign period's whitelist")
+
+	// adminTopupCampaignSourceIDHook lets tests inject a duplicate source_id
+	// candidate to verify retry handling deterministically.
+	adminTopupCampaignSourceIDHook func(candidate int64) int64
 )
 
 // TopupCampaignEvent records one completed top-up counted toward a top-up
@@ -265,4 +294,330 @@ func GetTopupCampaignProgress(userId int, period operation_setting.TopupCampaign
 		Select("COALESCE(SUM(amount_quota), 0) AS amount_quota, COALESCE(SUM(tier_bonus_granted), 0) AS tier_bonus_granted, COALESCE(SUM(day_bonus_granted), 0) AS day_bonus_granted").
 		Scan(&progress).Error
 	return progress, err
+}
+
+// AdminTopupCampaignUser carries the user summary shown in the admin tier
+// adjustment dialog.
+type AdminTopupCampaignUser struct {
+	Id          int    `json:"id"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+	Email       string `json:"email"`
+	Group       string `json:"group"`
+	Quota       int    `json:"quota"`
+	Status      int    `json:"status"`
+}
+
+// AdminTopupCampaignProgressSnapshot captures one user's state and recent
+// campaign events for a configured period.
+type AdminTopupCampaignProgressSnapshot struct {
+	User            AdminTopupCampaignUser
+	Period          operation_setting.TopupCampaignPeriod
+	CampaignEnabled bool
+	PeriodStatus    string
+	Whitelisted     bool
+	Progress        TopupCampaignProgress
+	Events          []TopupCampaignEvent
+}
+
+// AdminTopupCampaignTierAdjustInput describes an admin manual amount adjustment.
+// AmountUSD is expressed in system USD credit units, matching tier thresholds.
+type AdminTopupCampaignTierAdjustInput struct {
+	UserId      int
+	CampaignKey string
+	AmountUSD   float64
+	GrantBonus  bool
+	Reason      string
+}
+
+// AdminTopupCampaignTierAdjustResult reports the committed event and deltas.
+// MatchedTierIndex is 1-based (0 means below tier 1, 1..N means tier 1..N).
+type AdminTopupCampaignTierAdjustResult struct {
+	Event               TopupCampaignEvent
+	User                AdminTopupCampaignUser
+	Period              operation_setting.TopupCampaignPeriod
+	Before              TopupCampaignProgress
+	After               TopupCampaignProgress
+	BeforeTierIndex     int
+	AfterTierIndex      int
+	MatchedTierIndex    int
+	AmountDeltaQuota    int64
+	TierBonusDeltaQuota int64
+	WalletCreditedQuota int64
+	WalletQuotaBefore   int
+	WalletQuotaAfter    int
+	GrantBonus          bool
+	Reason              string
+}
+
+func isTopupCampaignDuplicateKeyError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return true
+	}
+	var mysqlErr *mysql.MySQLError
+	if errors.As(err, &mysqlErr) && mysqlErr.Number == 1062 {
+		return true
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return true
+	}
+	var sqliteErr *sqlitedriver.Error
+	if errors.As(err, &sqliteErr) && (sqliteErr.Code() == 2067 || strings.Contains(sqliteErr.Error(), "UNIQUE constraint failed")) {
+		return true
+	}
+	return false
+}
+
+func toAdminTopupCampaignUser(user User) AdminTopupCampaignUser {
+	return AdminTopupCampaignUser{
+		Id:          user.Id,
+		Username:    user.Username,
+		DisplayName: user.DisplayName,
+		Email:       user.Email,
+		Group:       user.Group,
+		Quota:       user.Quota,
+		Status:      user.Status,
+	}
+}
+
+// GetAdminUserTopupCampaignProgress returns one user's current progress and
+// recent events inside the specified campaign period.
+func GetAdminUserTopupCampaignProgress(userId int, campaignKey string) (*AdminTopupCampaignProgressSnapshot, error) {
+	return getAdminUserTopupCampaignProgressAt(userId, campaignKey, time.Now())
+}
+
+func getAdminUserTopupCampaignProgressAt(userId int, campaignKey string, now time.Time) (*AdminTopupCampaignProgressSnapshot, error) {
+	if userId <= 0 {
+		return nil, ErrTopupCampaignUserNotFound
+	}
+	setting := operation_setting.GetTopupCampaignSetting()
+	period, ok := setting.PeriodByKey(strings.TrimSpace(campaignKey))
+	if !ok {
+		return nil, ErrTopupCampaignPeriodNotFound
+	}
+	var user User
+	err := DB.Select("id", "username", "display_name", "email", commonGroupCol, "quota", "status").
+		First(&user, userId).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrTopupCampaignUserNotFound
+		}
+		return nil, err
+	}
+	progress, err := GetTopupCampaignProgress(user.Id, period)
+	if err != nil {
+		return nil, err
+	}
+	events := make([]TopupCampaignEvent, 0)
+	err = DB.Model(&TopupCampaignEvent{}).
+		Where("user_id = ? AND campaign_key = ? AND created_at >= ? AND created_at <= ?",
+			user.Id, period.CampaignKey, period.StartTime, period.EndTime).
+		Order("created_at DESC, id DESC").
+		Limit(maxAdminTopupCampaignEvents).
+		Find(&events).Error
+	if err != nil {
+		return nil, err
+	}
+	return &AdminTopupCampaignProgressSnapshot{
+		User:            toAdminTopupCampaignUser(user),
+		Period:          period,
+		CampaignEnabled: setting.Enabled,
+		PeriodStatus:    period.StatusAt(now),
+		Whitelisted:     period.VisibleToUser(user.Id),
+		Progress:        progress,
+		Events:          events,
+	}, nil
+}
+
+// AdminAdjustUserTopupCampaignTier records an incremental USD credit amount
+// for one user in a running campaign period, automatically matches the highest
+// reached tier, and records any newly unlocked tier bonus delta. When
+// GrantBonus is true and the delta is positive, only the newly unlocked tier
+// bonus delta is credited to the user's wallet quota in the same transaction;
+// bonus day percentage rewards are never triggered by manual adjustments.
+func AdminAdjustUserTopupCampaignTier(input AdminTopupCampaignTierAdjustInput) (*AdminTopupCampaignTierAdjustResult, error) {
+	return adminAdjustUserTopupCampaignTierAt(input, time.Now())
+}
+
+func adminAdjustUserTopupCampaignTierAt(input AdminTopupCampaignTierAdjustInput, now time.Time) (*AdminTopupCampaignTierAdjustResult, error) {
+	if input.UserId <= 0 {
+		return nil, ErrTopupCampaignUserNotFound
+	}
+	reason := strings.TrimSpace(input.Reason)
+	if utf8.RuneCountInString(reason) > maxAdminTopupCampaignReasonRunes {
+		return nil, ErrTopupCampaignReasonTooLong
+	}
+	if math.IsNaN(input.AmountUSD) || math.IsInf(input.AmountUSD, 0) || input.AmountUSD <= 0 || input.AmountUSD > operation_setting.TopupCampaignMaxAmountUSD {
+		return nil, ErrTopupCampaignInvalidAmount
+	}
+	if common.QuotaPerUnit <= 0 {
+		return nil, ErrTopupCampaignInvalidAmount
+	}
+	amountDecimal := decimal.NewFromFloat(input.AmountUSD).Mul(decimal.NewFromFloat(common.QuotaPerUnit))
+	amountQuotaInt, err := common.WalletQuotaFromDecimalStrict(amountDecimal)
+	if err != nil {
+		return nil, ErrWalletQuotaLimitExceeded
+	}
+	amountQuota := int64(amountQuotaInt)
+	if amountQuota <= 0 {
+		return nil, ErrTopupCampaignInvalidAmount
+	}
+	setting := operation_setting.GetTopupCampaignSetting()
+	if !setting.Enabled {
+		return nil, ErrTopupCampaignDisabled
+	}
+	period, ok := setting.PeriodByKey(strings.TrimSpace(input.CampaignKey))
+	if !ok {
+		return nil, ErrTopupCampaignPeriodNotFound
+	}
+	nowUnix := now.Unix()
+	switch period.StatusAt(now) {
+	case operation_setting.TopupCampaignStatusUpcoming:
+		return nil, ErrTopupCampaignPeriodNotStarted
+	case operation_setting.TopupCampaignStatusEnded:
+		return nil, ErrTopupCampaignPeriodEnded
+	}
+	if !period.ActiveAt(now) || nowUnix < period.StartTime || nowUnix > period.EndTime {
+		return nil, ErrTopupCampaignPeriodEnded
+	}
+
+	var (
+		adjustResult          AdminTopupCampaignTierAdjustResult
+		lastAttemptedSourceID int64
+		lastErr               error
+	)
+	for range maxAdminSourceIDAttempts {
+		lastErr = DB.Transaction(func(tx *gorm.DB) error {
+			var user User
+			err := lockForUpdate(tx).
+				Select("id", "username", "display_name", "email", commonGroupCol, "quota", "status").
+				First(&user, input.UserId).Error
+			if err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return ErrTopupCampaignUserNotFound
+				}
+				return err
+			}
+			if !period.VisibleToUser(user.Id) {
+				return ErrTopupCampaignUserNotWhitelisted
+			}
+
+			sums := topupCampaignEventSums{}
+			if err := tx.Model(&TopupCampaignEvent{}).
+				Where("user_id = ? AND campaign_key = ? AND created_at >= ? AND created_at <= ?",
+					user.Id, period.CampaignKey, period.StartTime, period.EndTime).
+				Select("COALESCE(SUM(amount_quota), 0) AS amount_quota, COALESCE(SUM(tier_bonus_granted), 0) AS tier_bonus_granted, COALESCE(SUM(day_bonus_quota), 0) AS day_bonus_quota, COALESCE(SUM(day_bonus_granted), 0) AS day_bonus_granted").
+				Scan(&sums).Error; err != nil {
+				return err
+			}
+
+			if sums.AmountQuota > int64(common.MaxWalletQuota)-amountQuota {
+				return ErrWalletQuotaLimitExceeded
+			}
+			newCumulativeQuota := sums.AmountQuota + amountQuota
+			tierBonusDelta := max(int64(0), period.UnlockedTierBonusQuota(newCumulativeQuota)-sums.TierBonusGranted)
+
+			var maxSourceID int64
+			if err := tx.Model(&TopupCampaignEvent{}).
+				Where("source = ?", TopupCampaignSourceAdmin).
+				Select("COALESCE(MAX(source_id), 0)").
+				Scan(&maxSourceID).Error; err != nil {
+				return err
+			}
+			candidate := max(maxSourceID, lastAttemptedSourceID) + 1
+			if adminTopupCampaignSourceIDHook != nil {
+				candidate = adminTopupCampaignSourceIDHook(candidate)
+			}
+			lastAttemptedSourceID = candidate
+
+			event := &TopupCampaignEvent{
+				Source:           TopupCampaignSourceAdmin,
+				SourceId:         candidate,
+				TopUpId:          0,
+				UserId:           user.Id,
+				CampaignKey:      period.CampaignKey,
+				AmountQuota:      amountQuota,
+				TierBonusGranted: tierBonusDelta,
+				DayBonusQuota:    0,
+				DayBonusGranted:  0,
+				CreatedAt:        nowUnix,
+			}
+			if err := tx.Create(event).Error; err != nil {
+				return err
+			}
+
+			walletCredited := int64(0)
+			walletAfter := user.Quota
+			if input.GrantBonus && tierBonusDelta > 0 {
+				if tierBonusDelta > int64(common.MaxWalletQuota) || user.Quota > common.MaxWalletQuota {
+					return ErrWalletQuotaLimitExceeded
+				}
+				updateRes := tx.Model(&User{}).
+					Where("id = ? AND quota <= ?", user.Id, int64(common.MaxWalletQuota)-tierBonusDelta).
+					Update("quota", gorm.Expr("quota + ?", tierBonusDelta))
+				if updateRes.Error != nil {
+					return updateRes.Error
+				}
+				if updateRes.RowsAffected == 0 {
+					return ErrWalletQuotaLimitExceeded
+				}
+				walletCredited = tierBonusDelta
+				walletAfter = int(int64(user.Quota) + tierBonusDelta)
+			}
+
+			before := TopupCampaignProgress{
+				AmountQuota:      sums.AmountQuota,
+				TierBonusGranted: sums.TierBonusGranted,
+				DayBonusGranted:  sums.DayBonusGranted,
+			}
+			after := TopupCampaignProgress{
+				AmountQuota:      newCumulativeQuota,
+				TierBonusGranted: sums.TierBonusGranted + tierBonusDelta,
+				DayBonusGranted:  sums.DayBonusGranted,
+			}
+			beforeTierIndex := period.ReachedTierIndex(before.AmountQuota)
+			afterTierIndex := period.ReachedTierIndex(after.AmountQuota)
+			userSnapshot := toAdminTopupCampaignUser(user)
+			userSnapshot.Quota = walletAfter
+			adjustResult = AdminTopupCampaignTierAdjustResult{
+				Event:               *event,
+				User:                userSnapshot,
+				Period:              period,
+				Before:              before,
+				After:               after,
+				BeforeTierIndex:     beforeTierIndex,
+				AfterTierIndex:      afterTierIndex,
+				MatchedTierIndex:    afterTierIndex + 1,
+				AmountDeltaQuota:    amountQuota,
+				TierBonusDeltaQuota: tierBonusDelta,
+				WalletCreditedQuota: walletCredited,
+				WalletQuotaBefore:   user.Quota,
+				WalletQuotaAfter:    walletAfter,
+				GrantBonus:          input.GrantBonus,
+				Reason:              reason,
+			}
+			return nil
+		})
+		if lastErr == nil {
+			break
+		}
+		if !isTopupCampaignDuplicateKeyError(lastErr) {
+			return nil, lastErr
+		}
+	}
+	if lastErr != nil {
+		return nil, lastErr
+	}
+	if adjustResult.WalletCreditedQuota > 0 {
+		syncCreditUserQuotaCache(
+			adjustResult.User.Id,
+			int(adjustResult.WalletCreditedQuota),
+			common.LogText("admin topup campaign tier bonus"),
+		)
+	}
+	return &adjustResult, nil
 }
