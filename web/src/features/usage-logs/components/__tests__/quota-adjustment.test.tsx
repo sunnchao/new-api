@@ -569,4 +569,210 @@ describe('quota adjustment log localization', () => {
       }
     }
   )
+
+  test.each(allLocales)(
+    'renders LogTypeTopup campaign tier adjustment logs without placeholders in %s',
+    async (lng, resource) => {
+      const i18n = createInstance()
+      await i18n.init({
+        lng,
+        fallbackLng: 'en',
+        nsSeparator: false,
+        resources: { en, [lng]: resource },
+        interpolation: { escapeValue: false },
+      })
+
+      const payloads: Array<{
+        name: string
+        action: string
+        params: Record<string, unknown>
+        expectedContains: string[]
+      }> = [
+        {
+          name: 'dual-key v2 grant',
+          action: 'topup_campaign.tier_adjust_grant',
+          params: {
+            campaign_key: 'yuandan-2027',
+            target_username: 'block',
+            target_user_id: 4,
+            amount_delta: '¥720.000000',
+            cumulative_amount: '¥720.000000',
+            matched_tier_index: 2,
+            target_tier_index: 2,
+            matched_tier: 'Tier 2',
+            tier_bonus_delta: '¥108.000000',
+            wallet_credited: '¥108.000000',
+            quota: '¥108.000000',
+          },
+          expectedContains: [
+            'block',
+            '4',
+            'yuandan-2027',
+            '¥108.000000',
+            i18n.t('Tier {{index}}', { index: 2 }),
+          ],
+        },
+        {
+          name: 'stored v2 grant missing target_tier_index',
+          action: 'topup_campaign.tier_adjust_grant',
+          params: {
+            campaign_key: 'yuandan-2027',
+            target_username: 'block',
+            target_user_id: 4,
+            amount_delta: '¥720.000000',
+            cumulative_amount: '¥720.000000',
+            matched_tier_index: 2,
+            matched_tier: 'Tier 2',
+            quota: '¥108.000000',
+          },
+          expectedContains: [
+            'block',
+            '4',
+            'yuandan-2027',
+            '¥108.000000',
+            i18n.t('Tier {{index}}', { index: 2 }),
+          ],
+        },
+        {
+          name: 'legacy 59284974e grant without cumulative_amount',
+          action: 'topup_campaign.tier_adjust_grant',
+          params: {
+            campaign_key: 'yuandan-2027',
+            target_username: 'block',
+            target_user_id: 4,
+            target_tier_index: 2,
+            quota: '¥108.000000',
+          },
+          expectedContains: [
+            'block',
+            '4',
+            'yuandan-2027',
+            '¥108.000000',
+            i18n.t('Tier {{index}}', { index: 2 }),
+          ],
+        },
+        {
+          name: 'degraded grant without tier index or cumulative_amount',
+          action: 'topup_campaign.tier_adjust_grant',
+          params: {
+            campaign_key: 'yuandan-2027',
+            target_username: 'block',
+            target_user_id: 4,
+            tier_bonus_delta: '¥108.000000',
+          },
+          expectedContains: [
+            'block',
+            '4',
+            'yuandan-2027',
+            '¥108.000000',
+            i18n.t('No tier yet'),
+          ],
+        },
+        {
+          name: 'Tier 0 label without reward',
+          action: 'topup_campaign.tier_adjust',
+          params: {
+            campaign_key: 'yuandan-2027',
+            target_username: 'block',
+            target_user_id: 4,
+            amount_delta: '¥144.000000',
+            cumulative_amount: '¥144.000000',
+            matched_tier: 'Tier 0',
+            tier_bonus_delta: '¥0.000000',
+          },
+          expectedContains: [
+            'block',
+            '4',
+            'yuandan-2027',
+            '¥0.000000',
+            i18n.t('No tier yet'),
+          ],
+        },
+      ]
+
+      for (const [index, payload] of payloads.entries()) {
+        const log: UsageLog = {
+          id: 1,
+          user_id: 4,
+          created_at: 1,
+          type: 1,
+          content: 'English fallback content',
+          username: 'block',
+          token_name: '',
+          model_name: '',
+          quota: 0,
+          prompt_tokens: 0,
+          completion_tokens: 0,
+          use_time: 0,
+          is_stream: false,
+          channel: 0,
+          channel_name: '',
+          token_id: 0,
+          group: '',
+          ip: '',
+          request_ip: '',
+          request_id: `req-campaign-${index}`,
+          upstream_request_id: '',
+          other: JSON.stringify({
+            op: { action: payload.action, params: payload.params },
+          }),
+        }
+        const rendered = render(
+          <I18nextProvider i18n={i18n}>
+            <QueryClientProvider client={queryClient}>
+              <QuotaLogPreview log={log} />
+            </QueryClientProvider>
+          </I18nextProvider>
+        )
+        const dialog = screen.getByRole('dialog')
+        const fullText = `${rendered.container.textContent ?? ''}\n${dialog.textContent ?? ''}`
+        expect(fullText).not.toContain('{{')
+        expect(fullText).not.toContain('}}')
+        expect(fullText).not.toContain('target_tier_index')
+        expect(dialog.textContent ?? '').not.toContain(
+          'English fallback content'
+        )
+        for (const fragment of payload.expectedContains) {
+          expect(
+            dialog.textContent ?? '',
+            `${lng} / ${payload.name}`
+          ).toContain(fragment)
+        }
+        rendered.unmount()
+      }
+    }
+  )
+
+  test('resolves legacy 59284974e Chinese grant template when dual-key params are supplied', async () => {
+    const i18n = createInstance()
+    const legacyKey =
+      'Adjusted top-up campaign {{campaign_key}} to tier {{target_tier_index}} and granted {{quota}} bonus for user {{target_username}} (ID: {{target_user_id}})'
+    await i18n.init({
+      lng: 'zh',
+      nsSeparator: false,
+      interpolation: { escapeValue: false },
+      resources: {
+        zh: {
+          translation: {
+            [legacyKey]:
+              '将用户 {{target_username}}（ID: {{target_user_id}}）在活动 {{campaign_key}} 调至第 {{target_tier_index}} 档，并发放奖励 {{quota}}',
+          },
+        },
+      },
+    })
+    const result = i18n.t(legacyKey, {
+      campaign_key: 'yuandan-2027',
+      target_username: 'block',
+      target_user_id: 4,
+      matched_tier_index: 2,
+      target_tier_index: 2,
+      matched_tier: 'Tier 2',
+      quota: '¥108.000000',
+    })
+    expect(result).toBe(
+      '将用户 block（ID: 4）在活动 yuandan-2027 调至第 2 档，并发放奖励 ¥108.000000'
+    )
+    expect(result).not.toContain('{{')
+    expect(result).not.toContain('}}')
+  })
 })

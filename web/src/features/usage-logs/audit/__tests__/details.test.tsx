@@ -31,6 +31,11 @@ import { I18nextProvider } from 'react-i18next'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import en from '@/i18n/locales/en.json'
+import fr from '@/i18n/locales/fr.json'
+import ja from '@/i18n/locales/ja.json'
+import ru from '@/i18n/locales/ru.json'
+import viLocale from '@/i18n/locales/vi.json'
+import zhTW from '@/i18n/locales/zh-TW.json'
 import zh from '@/i18n/locales/zh.json'
 import type { PermissionResourceDef } from '@/lib/admin-permissions'
 import { api } from '@/lib/api'
@@ -1113,3 +1118,150 @@ it('localizes legacy 59284974e topup campaign adjustment details without cumulat
   expect(fieldMap.get('自动匹配档位')).toBe('第 2 档')
   expect(fieldMap.has('target_tier_index')).toBe(false)
 })
+
+const allAuditLocales = [
+  ['en', en],
+  ['zh', zh],
+  ['zh-TW', zhTW],
+  ['fr', fr],
+  ['ja', ja],
+  ['ru', ru],
+  ['vi', viLocale],
+] as const
+
+it.each(allAuditLocales)(
+  'localizes topup_campaign.tier_adjust_grant and suppresses raw index/usd keys in %s',
+  async (lng, resource) => {
+    const i18n = createInstance()
+    await i18n.init({
+      lng,
+      fallbackLng: 'en',
+      nsSeparator: false,
+      resources: { en, [lng]: resource },
+      interpolation: { escapeValue: false },
+    })
+
+    const cases: Array<{
+      name: string
+      action: string
+      params: Record<string, unknown>
+      expectedSummary: string[]
+    }> = [
+      {
+        name: 'dual-key v2 grant',
+        action: 'topup_campaign.tier_adjust_grant',
+        params: {
+          campaign_key: 'yuandan-2027',
+          target_username: 'block',
+          target_user_id: 4,
+          amount_delta: '¥720.000000',
+          amount_delta_usd: 100,
+          cumulative_amount: '¥720.000000',
+          cumulative_amount_usd: 100,
+          matched_tier_index: 2,
+          target_tier_index: 2,
+          matched_tier: 'Tier 2',
+          tier_bonus_delta: '¥108.000000',
+          tier_bonus_delta_usd: 15,
+          wallet_credited: '¥108.000000',
+          wallet_credited_usd: 15,
+          quota: '¥108.000000',
+          grant_bonus: true,
+        },
+        expectedSummary: [
+          'block',
+          '4',
+          'yuandan-2027',
+          '¥108.000000',
+          i18n.t('Tier {{index}}', { index: 2 }),
+        ],
+      },
+      {
+        name: 'stored v2 grant missing target_tier_index and string usd fields',
+        action: 'topup_campaign.tier_adjust_grant',
+        params: {
+          campaign_key: 'yuandan-2027',
+          target_username: 'block',
+          target_user_id: 4,
+          amount_delta_usd: 100,
+          cumulative_amount_usd: 100,
+          matched_tier_index: 2,
+          tier_bonus_delta_usd: 15,
+          wallet_credited_usd: 15,
+          quota: '¥108.000000',
+        },
+        expectedSummary: [
+          'block',
+          '4',
+          'yuandan-2027',
+          '¥108.000000',
+          i18n.t('Tier {{index}}', { index: 2 }),
+        ],
+      },
+      {
+        name: 'legacy 59284974e grant without cumulative_amount',
+        action: 'topup_campaign.tier_adjust_grant',
+        params: {
+          campaign_key: 'yuandan-2027',
+          target_username: 'block',
+          target_user_id: 4,
+          target_tier_index: 2,
+          quota: '¥108.000000',
+        },
+        expectedSummary: [
+          'block',
+          '4',
+          'yuandan-2027',
+          '¥108.000000',
+          i18n.t('Tier {{index}}', { index: 2 }),
+        ],
+      },
+      {
+        name: 'tier 0 non-grant boundary',
+        action: 'topup_campaign.tier_adjust',
+        params: {
+          campaign_key: 'yuandan-2027',
+          target_username: 'block',
+          target_user_id: 4,
+          amount_delta_usd: 20,
+          cumulative_amount_usd: 20,
+          matched_tier: 'Tier 0',
+          tier_bonus_delta_usd: 0,
+          wallet_credited_usd: 0,
+          grant_bonus: false,
+        },
+        expectedSummary: ['block', '4', 'yuandan-2027', i18n.t('No tier yet')],
+      },
+    ]
+
+    for (const tc of cases) {
+      const detail = buildAuditDetails(
+        {
+          ...entry,
+          action: tc.action,
+          content: '',
+          other: { op: { action: tc.action, params: tc.params } },
+        },
+        i18n.t
+      )
+      expect(detail.summary, `${lng} / ${tc.name}`).not.toContain('{{')
+      expect(detail.summary, `${lng} / ${tc.name}`).not.toContain('}}')
+      for (const fragment of tc.expectedSummary) {
+        expect(detail.summary, `${lng} / ${tc.name}`).toContain(fragment)
+      }
+      const fieldLabels = new Set(detail.fields.map((field) => field.label))
+      for (const rawKey of [
+        'matched_tier_index',
+        'target_tier_index',
+        'amount_delta_usd',
+        'cumulative_amount_usd',
+        'tier_bonus_delta_usd',
+        'wallet_credited_usd',
+      ]) {
+        expect(fieldLabels.has(rawKey), `${lng} / ${tc.name}: ${rawKey}`).toBe(
+          false
+        )
+      }
+    }
+  }
+)

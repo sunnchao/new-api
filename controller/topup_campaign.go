@@ -151,6 +151,7 @@ func AdminAdjustUserTopupCampaignTier(c *gin.Context) {
 	params["cumulative_amount"] = logger.FormatQuota(int(res.After.AmountQuota))
 	params["cumulative_amount_usd"] = topupCampaignQuotaToUSD(res.After.AmountQuota)
 	params["matched_tier_index"] = res.MatchedTierIndex
+	params["target_tier_index"] = res.MatchedTierIndex
 	params["matched_tier"] = matchedTierLabel
 	params["tier_bonus_delta"] = logger.FormatQuota(int(res.TierBonusDeltaQuota))
 	params["tier_bonus_delta_usd"] = topupCampaignQuotaToUSD(res.TierBonusDeltaQuota)
