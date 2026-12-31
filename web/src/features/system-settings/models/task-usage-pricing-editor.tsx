@@ -23,6 +23,12 @@ import { useTranslation } from 'react-i18next'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
 import { Combobox } from '@/components/ui/combobox'
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
@@ -85,6 +91,8 @@ import { TaskGroupPricingEditor } from './task-group-pricing-editor'
 import { TaskPricingMatrix } from './task-pricing-matrix'
 
 type TaskUsagePricingEditorProps = {
+  compact?: boolean
+  onRemove?: () => void
   currency?: PricingCurrency
   billingExpr: string
   requestRuleExpr: string
@@ -149,7 +157,14 @@ function TaskBillingPreview(props: TaskBillingPreviewProps) {
   return (
     <div className='bg-muted/30 flex flex-col gap-3 rounded-md border p-3'>
       <div className='flex flex-col gap-1'>
-        <h4 className='text-sm font-medium'>{t('Cost calculator')}</h4>
+        <div className='flex flex-wrap items-center justify-between gap-2'>
+          <h4 className='text-sm font-medium'>{t('Cost calculator')}</h4>
+          {result && (
+            <output className='text-base font-semibold tabular-nums'>
+              {formatPricingAmount(result.total, props.currency)}
+            </output>
+          )}
+        </div>
         <p className='text-muted-foreground text-xs'>
           {t(
             'Enter sample usage to estimate the cost. Group and request multipliers are not included.'
@@ -163,6 +178,7 @@ function TaskBillingPreview(props: TaskBillingPreviewProps) {
         <Field className='gap-1.5'>
           <FieldLabel>{t('Example spec')}</FieldLabel>
           <Combobox
+            aria-label={t('Example spec')}
             options={props.usageExamples.map((example) => ({
               value: example.label,
               label: example.label,
@@ -432,25 +448,8 @@ export const TaskUsagePricingEditor = memo(function TaskUsagePricingEditor(
       numberFields.every(([field]) => !(row.unitPrices[field] > 0))
   )
 
-  return (
-    <div className='space-y-5'>
-      <ConfirmDialog
-        open={confirmVisualSwitch}
-        onOpenChange={setConfirmVisualSwitch}
-        title={t('Switch to visual pricing?')}
-        desc={
-          rawConfig
-            ? t(
-                'Switching regenerates the expression from the price table and replaces its original formatting and tier names. Changes apply only after saving.'
-              )
-            : t(
-                'This expression cannot be represented by the price table. Switching discards the entire expression, including request rules, and resets all prices to zero. Configure prices before saving.'
-              )
-        }
-        confirmText={t('Switch to visual editor')}
-        destructive={!rawConfig}
-        handleConfirm={handleConfirmVisualSwitch}
-      />
+  const editorOptions = (
+    <>
       <div className='grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end'>
         <Field className='gap-2'>
           <FieldLabel>{t('Editor mode')}</FieldLabel>
@@ -480,7 +479,6 @@ export const TaskUsagePricingEditor = memo(function TaskUsagePricingEditor(
           </Select>
         </Field>
       </div>
-
       <Alert>
         <AlertDescription className='text-xs'>
           {t(
@@ -489,7 +487,46 @@ export const TaskUsagePricingEditor = memo(function TaskUsagePricingEditor(
           )}
         </AlertDescription>
       </Alert>
-
+    </>
+  )
+  const requestRules = (
+    <Field className='gap-2 border-t pt-3'>
+      <FieldLabel>{t('Request rule pricing')}</FieldLabel>
+      <Textarea
+        value={props.requestRuleExpr}
+        onChange={(event) => props.onRequestRuleExprChange(event.target.value)}
+        placeholder='(header("x-priority") == "high" ? 2 : 1)'
+        rows={3}
+        className='font-mono text-xs'
+        spellCheck={false}
+      />
+      <FieldDescription>
+        {t(
+          'Optional request-rule multiplier expression. Leave empty when no request rule applies.'
+        )}
+      </FieldDescription>
+    </Field>
+  )
+  return (
+    <div className='space-y-5'>
+      <ConfirmDialog
+        open={confirmVisualSwitch}
+        onOpenChange={setConfirmVisualSwitch}
+        title={t('Switch to visual pricing?')}
+        desc={
+          rawConfig
+            ? t(
+                'Switching regenerates the expression from the price table and replaces its original formatting and tier names. Changes apply only after saving.'
+              )
+            : t(
+                'This expression cannot be represented by the price table. Switching discards the entire expression, including request rules, and resets all prices to zero. Configure prices before saving.'
+              )
+        }
+        confirmText={t('Switch to visual editor')}
+        destructive={!rawConfig}
+        handleConfirm={handleConfirmVisualSwitch}
+      />
+      {(!props.compact || editorMode === 'raw') && editorOptions}
       <div className='bg-muted/30 space-y-3 rounded-md border p-3'>
         {editorMode === 'visual' ? (
           <>
@@ -501,6 +538,7 @@ export const TaskUsagePricingEditor = memo(function TaskUsagePricingEditor(
                   )}
                 </p>
                 <TaskPricingMatrix
+                  unpriced={props.compact ? !props.billingExpr : undefined}
                   currency={props.currency}
                   rows={matrixRows}
                   usageSchema={props.usageSchema}
@@ -511,7 +549,7 @@ export const TaskUsagePricingEditor = memo(function TaskUsagePricingEditor(
               </div>
             ) : (
               <>
-                {allRowsFree ? (
+                {allRowsFree && (!props.compact || props.billingExpr) ? (
                   <Alert className='border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'>
                     <AlertTriangle aria-hidden='true' />
                     <AlertDescription className='text-xs text-current'>
@@ -540,9 +578,14 @@ export const TaskUsagePricingEditor = memo(function TaskUsagePricingEditor(
                               <PricingAmountInput
                                 currency={props.currency}
                                 aria-label={field}
+                                required={props.compact && !!props.billingExpr}
                                 min={0}
                                 step={0.000001}
-                                value={matrixRows[0].unitPrices[field] ?? 0}
+                                value={
+                                  props.compact && !props.billingExpr
+                                    ? ''
+                                    : (matrixRows[0].unitPrices[field] ?? 0)
+                                }
                                 onFocus={(event) => {
                                   if (Number(event.currentTarget.value) === 0) {
                                     event.currentTarget.select()
@@ -621,7 +664,8 @@ export const TaskUsagePricingEditor = memo(function TaskUsagePricingEditor(
               </>
             )}
 
-            {numberFields.length > 0 ? (
+            {numberFields.length > 0 &&
+            (!props.compact || Boolean(props.billingExpr)) ? (
               <TaskGroupPricingEditor
                 currency={props.currency}
                 usageSchema={props.usageSchema}
@@ -632,35 +676,44 @@ export const TaskUsagePricingEditor = memo(function TaskUsagePricingEditor(
               />
             ) : null}
 
-            <TaskBillingPreview
-              currency={props.currency}
-              config={previewConfig}
-              requestRuleExpr={previewRequestRuleExpr}
-              sample={previewSample}
-              usageSchema={props.usageSchema}
-              usageExamples={props.usageExamples}
-              onSampleChange={handlePreviewSampleChange}
-              onSampleReplace={setPreviewSample}
-            />
-
-            <Field className='gap-2 border-t pt-3'>
-              <FieldLabel>{t('Request rule pricing')}</FieldLabel>
-              <Textarea
-                value={props.requestRuleExpr}
-                onChange={(event) =>
-                  props.onRequestRuleExprChange(event.target.value)
-                }
-                placeholder='(header("x-priority") == "high" ? 2 : 1)'
-                rows={3}
-                className='font-mono text-xs'
-                spellCheck={false}
+            {(!props.compact || props.billingExpr) && (
+              <TaskBillingPreview
+                currency={props.currency}
+                config={previewConfig}
+                requestRuleExpr={previewRequestRuleExpr}
+                sample={previewSample}
+                usageSchema={props.usageSchema}
+                usageExamples={props.usageExamples}
+                onSampleChange={handlePreviewSampleChange}
+                onSampleReplace={setPreviewSample}
               />
-              <FieldDescription>
-                {t(
-                  'Optional request-rule multiplier expression. Leave empty when no request rule applies.'
-                )}
-              </FieldDescription>
-            </Field>
+            )}
+
+            {props.compact ? (
+              <Collapsible defaultOpen={Boolean(props.requestRuleExpr)}>
+                <CollapsibleTrigger
+                  render={<Button variant='ghost' size='sm' type='button' />}
+                >
+                  {t('Advanced')}
+                </CollapsibleTrigger>
+                <CollapsibleContent className='space-y-3 pt-2'>
+                  {editorOptions}
+                  {requestRules}
+                  {props.onRemove && (
+                    <Button
+                      variant='outline'
+                      size='sm'
+                      type='button'
+                      onClick={props.onRemove}
+                    >
+                      {t('Remove saved price')}
+                    </Button>
+                  )}
+                </CollapsibleContent>
+              </Collapsible>
+            ) : (
+              requestRules
+            )}
           </>
         ) : (
           <div className='space-y-3'>
@@ -709,23 +762,35 @@ export const TaskUsagePricingEditor = memo(function TaskUsagePricingEditor(
           </div>
         )}
       </div>
-      <RequestSimulation
-        expression={
-          editorMode === 'raw'
-            ? rawExpr
-            : combineBillingExpr(
-                generateTaskGroupPricingExpr(
-                  { base: { rows: matrixRows }, groups: groupOverrides },
-                  props.usageSchema
-                ),
-                props.requestRuleExpr
-              )
-        }
-        usage={previewSample}
-        usageSchema={props.usageSchema}
-        currency={props.currency}
-        mode='task'
-      />
+      {editorMode === 'raw' && props.onRemove && (
+        <Button
+          variant='outline'
+          size='sm'
+          type='button'
+          onClick={props.onRemove}
+        >
+          {t('Remove saved price')}
+        </Button>
+      )}
+      {(!props.compact || props.billingExpr) && (
+        <RequestSimulation
+          expression={
+            editorMode === 'raw'
+              ? rawExpr
+              : combineBillingExpr(
+                  generateTaskGroupPricingExpr(
+                    { base: { rows: matrixRows }, groups: groupOverrides },
+                    props.usageSchema
+                  ),
+                  props.requestRuleExpr
+                )
+          }
+          usage={previewSample}
+          usageSchema={props.usageSchema}
+          currency={props.currency}
+          mode='task'
+        />
+      )}
     </div>
   )
 })

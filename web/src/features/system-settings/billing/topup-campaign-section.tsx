@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { ArrowUpRight, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useFieldArray, type Resolver } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -50,6 +50,7 @@ import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useSettingsForm } from '../hooks/use-settings-form'
 import { useUpdateOptionsBatch } from '../hooks/use-update-option'
+import { TopupCampaignAdjustTierDialog } from './topup-campaign-adjust-tier-dialog'
 import { TopupCampaignPeriodDialog } from './topup-campaign-dialog'
 import {
   newTopupCampaignDraft,
@@ -94,11 +95,23 @@ function statusBadge(
   return <Badge variant='outline'>{t('Campaign ended')}</Badge>
 }
 
+function defaultAdjustCampaignKey(
+  periods: TopupCampaignPeriodFormValues[]
+): string {
+  const active = periods.find((period) => {
+    const status = topupCampaignDraftStatus(period)
+    return status === 'live' || status === 'day'
+  })
+  return active?.campaignKey ?? periods[0]?.campaignKey ?? ''
+}
+
 function campaignColumns(
   t: (key: string, options?: Record<string, unknown>) => string,
   onEdit: (index: number) => void,
+  onAdjustTier: (campaignKey: string) => void,
   onDelete: (index: number) => void,
-  canDelete: boolean
+  canDelete: boolean,
+  disabled: boolean
 ): StaticDataTableColumn<TopupCampaignPeriodFormValues>[] {
   return [
     {
@@ -160,6 +173,19 @@ function campaignColumns(
             type='button'
             variant='outline'
             size='sm'
+            disabled={disabled || period.campaignKey.trim() === ''}
+            onClick={() => onAdjustTier(period.campaignKey)}
+            aria-label={t('Adjust user tier for {{key}}', {
+              key: period.campaignKey,
+            })}
+          >
+            <ArrowUpRight className='size-4' />
+            {t('Adjust tier')}
+          </Button>
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
             onClick={() => onEdit(index)}
             aria-label={t('Edit campaign {{key}}', {
               key: period.campaignKey,
@@ -204,6 +230,9 @@ export function TopupCampaignSection(props: {
   const [editingIndex, setEditingIndex] = useState<number | null>(null)
   const [newDraftIndex, setNewDraftIndex] = useState<number | null>(null)
   const [deleteIndex, setDeleteIndex] = useState<number | null>(null)
+  const [adjustCampaignKey, setAdjustCampaignKey] = useState<string | null>(
+    null
+  )
 
   const { form, handleSubmit, markSaved, isDirty, isSubmitting } =
     useSettingsForm<TopupCampaignFormValues>({
@@ -246,8 +275,12 @@ export function TopupCampaignSection(props: {
       setNewDraftIndex(null)
       setEditingIndex(index)
     },
+    (campaignKey) => {
+      setAdjustCampaignKey(campaignKey)
+    },
     setDeleteIndex,
-    periodValues.length > 1
+    periodValues.length > 1,
+    disabled
   )
 
   const persistCampaigns = async (
@@ -346,19 +379,38 @@ export function TopupCampaignSection(props: {
                   )}
                 </p>
               </div>
-              <Button
-                type='button'
-                variant='outline'
-                size='sm'
-                onClick={handleAdd}
-                disabled={
-                  disabled ||
-                  periods.fields.length >= MAX_TOPUP_CAMPAIGN_PERIODS
-                }
-              >
-                <Plus className='size-4' />
-                {t('Add campaign')}
-              </Button>
+              <div className='flex flex-wrap gap-2'>
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  onClick={() =>
+                    setAdjustCampaignKey(defaultAdjustCampaignKey(periodValues))
+                  }
+                  disabled={
+                    disabled ||
+                    periodValues.every(
+                      (period) => period.campaignKey.trim() === ''
+                    )
+                  }
+                >
+                  <ArrowUpRight className='size-4' />
+                  {t('Adjust user tier')}
+                </Button>
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  onClick={handleAdd}
+                  disabled={
+                    disabled ||
+                    periods.fields.length >= MAX_TOPUP_CAMPAIGN_PERIODS
+                  }
+                >
+                  <Plus className='size-4' />
+                  {t('Add campaign')}
+                </Button>
+              </div>
             </div>
 
             <StaticDataTable
@@ -390,6 +442,17 @@ export function TopupCampaignSection(props: {
           isSaving={updateOptions.isPending}
           onClose={handleDialogClose}
           onSubmit={(values) => handleDialogSubmit(editingIndex, values)}
+        />
+      ) : null}
+
+      {adjustCampaignKey !== null ? (
+        <TopupCampaignAdjustTierDialog
+          open
+          periods={periodValues}
+          initialCampaignKey={adjustCampaignKey}
+          onOpenChange={(open) => {
+            if (!open) setAdjustCampaignKey(null)
+          }}
         />
       ) : null}
 

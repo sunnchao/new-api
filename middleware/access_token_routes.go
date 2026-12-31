@@ -213,6 +213,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/option/waffo-pancake/save":                        accessTokenScopeRule("option:write"),
 	"POST /api/option/waffo-pancake/subscription-product":        accessTokenScopeRule("option:write"),
 	"GET /api/option/waffo-pancake/subscription-product-options": accessTokenScopeRule("option:read"),
+	"GET /api/topup/campaign/admin/user-progress":                accessTokenScopeRule("option:read"),
+	"POST /api/topup/campaign/admin/adjust-tier":                 accessTokenScopeRule("option:write"),
 
 	// router/api-router.go: /api/custom-oauth-provider, /api/sub2api-oauth, /api/ratio_sync
 	"GET /api/sub2api-oauth/settings":                    accessTokenScopeRule("option:read"),

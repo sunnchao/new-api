@@ -636,6 +636,11 @@ const AUDIT_TEMPLATES: Record<string, string> = {
   'subscription.bind': 'Bound a subscription',
   'subscription.user_quota_reset':
     'Administrator reset the quota of subscription plan {{plan_title}} (ID: {{plan_id}})',
+  // Top-up campaign
+  'topup_campaign.tier_adjust':
+    'Adjusted top-up campaign {{campaign_key}} to tier {{target_tier_index}} for user {{target_username}} (ID: {{target_user_id}}, amount delta: {{amount_delta}}, tier bonus marked: {{tier_bonus_delta}})',
+  'topup_campaign.tier_adjust_grant':
+    'Adjusted top-up campaign {{campaign_key}} to tier {{target_tier_index}} and granted {{quota}} bonus for user {{target_username}} (ID: {{target_user_id}})',
   // Logs
   'log.clear': 'Cleared historical logs',
   'log.cleanup_start': 'Log cleanup task started.',
@@ -712,7 +717,16 @@ export function renderAuditContent(
     return `${quotaOperation.summary} · ${quotaOperation.description}`
   }
   const params = { ...op.params }
-  return t(template, params)
+  const rendered = t(template, params)
+  if (
+    (op.action === 'topup_campaign.tier_adjust' ||
+      op.action === 'topup_campaign.tier_adjust_grant') &&
+    typeof op.params?.reason === 'string' &&
+    op.params.reason.trim()
+  ) {
+    return `${rendered} (${op.params.reason.trim()})`
+  }
+  return rendered
 }
 
 function toNonNegativeFiniteNumber(value: number | undefined): number {

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -42,6 +43,7 @@ type testResult struct {
 	context     *gin.Context
 	localErr    error
 	newAPIError *types.NewAPIError
+	unsupported bool
 }
 
 func normalizeChannelTestEndpoint(channel *model.Channel, endpointType string) string {
@@ -67,21 +69,28 @@ var providerTestEndpoints = []constant.EndpointType{
 	constant.EndpointTypeImageGeneration,
 }
 
-// providerTestEndpoint returns the endpoint a task plugin channel test uses
-// for model instead of requestPath, which meta's relay routes that are on for
-// the channel (toggles are its plugin_routes) do not serve. ok is false when
-// they serve requestPath or none of the test endpoints.
-func providerTestEndpoint(meta jsplugin.Meta, toggles map[string]bool, requestPath, model string) (endpoint constant.EndpointType, ok bool) {
-	if _, served := meta.ChannelRelayRoute(toggles, requestPath, model); served {
-		return "", false
-	}
+// providerTestEndpoint prefers the usual endpoint when available, then the
+// first enabled protocol that can probe this specific model.
+func providerTestEndpoint(routes dto.AdvancedCustomConfig, requestPath, model string) constant.EndpointType {
+	var fallback constant.EndpointType
 	for _, endpoint := range providerTestEndpoints {
 		info, _ := common.GetDefaultEndpointInfo(endpoint)
-		if _, served := meta.ChannelRelayRoute(toggles, strings.ReplaceAll(info.Path, "{model}", model), model); served {
-			return endpoint, true
+		path := strings.ReplaceAll(info.Path, "{model}", model)
+		if _, served := routes.MatchPathForModel(path, model); !served {
+			continue
+		}
+		if path == requestPath {
+			return endpoint
+		}
+		if fallback == "" {
+			fallback = endpoint
 		}
 	}
-	return "", false
+	return fallback
+}
+
+func unsupportedChannelTest(c *gin.Context, reason string) testResult {
+	return testResult{context: c, localErr: common.NewMessage(reason), unsupported: true}
 }
 
 func resolveChannelTestUserID(c *gin.Context) (int, error) {
@@ -102,6 +111,10 @@ func resolveChannelTestUserID(c *gin.Context) (int, error) {
 }
 
 func testChannel(ctx context.Context, channel *model.Channel, testUserID int, testModel string, endpointType string, isStream bool) testResult {
+	return runChannelTest(ctx, channel, testUserID, testModel, endpointType, isStream, true)
+}
+
+func runChannelTest(ctx context.Context, channel *model.Channel, testUserID int, testModel, endpointType string, isStream, manual bool) testResult {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -114,20 +127,20 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		constant.ChannelTypeJimeng,
 		constant.ChannelTypeDoubaoVideo,
 		constant.ChannelTypeVidu,
-		constant.ChannelTypeTaskPlugin,
 	}
 	// A task plugin channel whose plugin has relay routes tests like an
 	// Advanced Custom channel.
-	plugin, bound := service.PluginOfChannel(channel)
-	providerChannel := bound && plugin.Meta.HasProviderPart()
-	if lo.Contains(unsupportedTestChannelTypes, channel.Type) && !providerChannel {
-		channelTypeName := constant.GetChannelTypeName(channel.Type)
-		return testResult{
-			localErr: fmt.Errorf("%s channel test is not supported", channelTypeName),
-		}
+	generation := jsplugin.DefaultRegistry.Generation()
+	var plugin *jsplugin.LoadedPlugin
+	if channel.Type == constant.ChannelTypeTaskPlugin {
+		plugin, _ = generation.Get(channel.GetSetting().TaskPluginKey)
 	}
+	bound := plugin != nil
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
+	if channel.Type == constant.ChannelTypeTaskPlugin && !bound {
+		return unsupportedChannelTest(c, "No supported test endpoint is enabled for this model.")
+	}
 
 	testModel = strings.TrimSpace(testModel)
 	if testModel == "" {
@@ -172,6 +185,7 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		// VolcEngine 图像生成模型
 		if channel.Type == constant.ChannelTypeVolcEngine && strings.Contains(testModel, "seedream") {
 			requestPath = "/v1/images/generations"
+			endpointType = string(constant.EndpointTypeImageGeneration)
 		}
 
 		// responses-only models
@@ -182,26 +196,74 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 	}
 	// Apply the relay policy only to the automatic Chat default. An explicit
 	// endpoint tests that protocol even when the relay would convert it.
-	if endpointType == "" && !providerChannel && requestPath == "/v1/chat/completions" &&
+	if endpointType == "" && !bound && requestPath == "/v1/chat/completions" &&
 		!model_setting.GetGlobalSettings().PassThroughRequestEnabled &&
 		service.ShouldChatCompletionsUseResponsesGlobal(channel.Id, channel.Type, testModel) &&
 		!channel.GetSetting().PassThroughBodyEnabled {
 		endpointType = string(constant.EndpointTypeOpenAIResponse)
 		requestPath = "/v1/responses"
 	}
-	// A task plugin channel tests on an endpoint its relay routes serve for the
-	// model: the default one when they serve it, else the first they serve.
-	if providerChannel && endpointType == "" {
-		if endpoint, ok := providerTestEndpoint(plugin.Meta, channel.GetOtherSettings().PluginRoutes, requestPath, testModel); ok {
+	// A generic chat relay may accept every string, including a task model.
+	// Resolve model-specific routes before trying the provider's fallback.
+	var providerRoutes dto.AdvancedCustomConfig
+	if bound {
+		_, declared, known := model.ResolveTaskPluginModel(generation, testModel, plugin.Meta.Models)
+		providerRoutes.Routes = jsplugin.ModelRelayRoutes(plugin.Meta, channel.GetOtherSettings().PluginRoutes, testModel, declared)
+		if endpointType == "" {
+			endpoint := providerTestEndpoint(providerRoutes, requestPath, testModel)
+			task, _ := jsplugin.TaskModelBinding(plugin.Meta, declared)
+			if endpoint == "" && known && task {
+				if !slices.Contains(imageGenerationModels(plugin.Meta), declared) {
+					return unsupportedChannelTest(c, "Channel tests only support synchronous image generation for task endpoints")
+				}
+				endpoint = constant.EndpointTypeImageGeneration
+			}
 			endpointType = string(endpoint)
-			endpointInfo, _ := common.GetDefaultEndpointInfo(endpoint)
-			requestPath = strings.ReplaceAll(endpointInfo.Path, "{model}", testModel)
 		}
+		info, ok := common.GetDefaultEndpointInfo(constant.EndpointType(endpointType))
+		if !ok {
+			return unsupportedChannelTest(c, "No supported test endpoint is enabled for this model.")
+		}
+		requestPath = strings.ReplaceAll(info.Path, "{model}", testModel)
 	}
 	// Gemini 原生流式通过 URL action（:streamGenerateContent）表达而非请求体字段，
 	// GeminiChatRequest.IsStream 依据请求 URL 判定，合成请求路径需与生产入口保持一致
 	if isStream && constant.EndpointType(endpointType) == constant.EndpointTypeGemini {
 		requestPath = strings.Replace(requestPath, ":generateContent", ":streamGenerateContent", 1)
+	}
+	// Resolve the same endpoint and binding as distribution, but keep the
+	// administrator's selected channel. Only an image probe can use the task
+	// adapter. Do not turn automatic health checks into new task submissions.
+	endpoint, matched := middleware.LookupTaskPluginEndpoint(generation, http.MethodPost, requestPath, testModel)
+	taskImage := false
+	if matched {
+		setting := channel.GetSetting()
+		for _, candidate := range endpoint.Candidates {
+			if !model.ChannelServesTaskPlugin(channel.Type, setting, candidate.Plugin) {
+				continue
+			}
+			if candidate.Protocol != jsplugin.ProtocolOpenAIImage || (!manual && bound) {
+				return unsupportedChannelTest(c, "Channel tests only support synchronous image generation for task endpoints")
+			}
+			endpoint.Plugin, endpoint.Protocol, endpoint.Operation = candidate.Plugin, candidate.Protocol, candidate.Operation
+			endpoint.Candidates = []jsplugin.ProtocolBinding{candidate}
+			taskImage = true
+			break
+		}
+		if !taskImage {
+			c.Set(jsplugin.ContextKeyRelayEndpoint, endpoint)
+		}
+	}
+	if bound && !taskImage {
+		if _, ok := providerRoutes.MatchPathForModel(requestPath, testModel); !ok {
+			return unsupportedChannelTest(c, "This model does not support the selected endpoint. Choose Auto detect.")
+		}
+	}
+	if lo.Contains(unsupportedTestChannelTypes, channel.Type) && !taskImage {
+		channelTypeName := constant.GetChannelTypeName(channel.Type)
+		return testResult{
+			localErr: fmt.Errorf("%s channel test is not supported", channelTypeName),
+		}
 	}
 	c.Request = httptest.NewRequestWithContext(ctx, http.MethodPost, requestPath, nil)
 
@@ -283,6 +345,13 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 
 	request := buildTestRequest(testModel, endpointType, channel, isStream)
 
+	if taskImage {
+		image, ok := request.(*dto.ImageRequest)
+		if !ok {
+			return testResult{context: c, localErr: errors.New("The task plugin rejected the channel test request")}
+		}
+		return testTaskImageChannel(c, channel, testUserID, image, endpoint, tik)
+	}
 	info, err := relaycommon.GenRelayInfo(c, relayFormat, request, nil)
 
 	if err != nil {
@@ -578,6 +647,57 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 	}
 }
 
+// testTaskImageChannel submits one image through the real plugin. Only an
+// immediate result can be quoted here: a probe has no persisted task to poll.
+func testTaskImageChannel(c *gin.Context, channel *model.Channel, userID int, image *dto.ImageRequest, endpoint jsplugin.PinnedEndpoint, started time.Time) testResult {
+	image.Model = endpoint.Model
+	// Let the provider choose its supported default resolution.
+	image.Size = ""
+	body, err := common.Marshal(image)
+	if err != nil {
+		return testResult{context: c, localErr: err}
+	}
+	c.Request.Body = io.NopCloser(bytes.NewReader(body))
+	c.Request.ContentLength = int64(len(body))
+	defer common.CleanupBodyStorage(c)
+	c.Set(jsplugin.ContextKeyPinnedEndpoint, endpoint)
+	middleware.PrepareTaskPluginEndpoint()(c)
+	if c.IsAborted() {
+		return testResult{context: c, localErr: errors.New("The task plugin rejected the channel test request")}
+	}
+	info, err := relaycommon.GenRelayInfo(c, types.RelayFormatTask, nil, nil)
+	if err != nil {
+		return testResult{context: c, localErr: err, newAPIError: types.NewError(err, types.ErrorCodeGenRelayInfoFailed)}
+	}
+	info.IsChannelTest = true
+	info.Action = c.GetString("task_action")
+	result, taskErr := relay.RelayTaskSubmit(c, info)
+	if taskErr != nil {
+		err = errors.New(taskErr.Message)
+		if taskErr.Message == "" {
+			err = errors.New(taskErr.Code)
+		}
+		return testResult{context: c, localErr: err, newAPIError: types.NewError(err, types.ErrorCode(taskErr.Code), types.ErrOptionWithStatusCode(taskErr.StatusCode))}
+	}
+	if result.Immediate == nil {
+		return unsupportedChannelTest(c, "Channel tests only support synchronous image generation for task endpoints")
+	}
+	if result.Immediate.Status != model.TaskStatusSuccess {
+		return testResult{context: c, localErr: errors.New("Image generation failed during the channel test")}
+	}
+	model.RecordConsumeLog(c, userID, model.RecordConsumeLogParams{
+		ChannelId:      channel.Id,
+		ModelName:      info.OriginModelName,
+		TokenName:      "Model test",
+		Quota:          result.Quota,
+		Content:        []*common.Message{common.NewMessage("Model test")},
+		UseTimeSeconds: int(time.Since(started).Seconds()),
+		Group:          info.UsingGroup,
+		Other:          service.TaskConsumptionOther(c, info, nil),
+	})
+	return testResult{context: c}
+}
+
 func attachTestBillingRequestInput(info *relaycommon.RelayInfo, request dto.Request) error {
 	if info == nil {
 		return nil
@@ -618,6 +738,7 @@ func settleTestQuota(info *relaycommon.RelayInfo, priceData hosttypes.PriceData,
 func buildTestLogOther(c *gin.Context, info *relaycommon.RelayInfo, priceData hosttypes.PriceData, usage *dto.Usage, tieredResult *billingexpr.TieredResult) *model.LogOther {
 	other := service.GenerateTextOtherInfo(c, info, priceData.ModelRatio, priceData.GroupRatioInfo.GroupRatio, priceData.CompletionRatio,
 		usage.PromptTokensDetails.CachedTokens, priceData.CacheRatio, priceData.ModelPrice, priceData.GroupRatioInfo.GroupSpecialRatio)
+	other.SetPublic("is_channel_test", true)
 	if tieredResult != nil {
 		service.InjectTieredBillingInfo(other, info, tieredResult)
 	}
@@ -937,7 +1058,10 @@ func TestChannel(c *gin.Context) {
 			"message": common.PublicError(result.localErr).Error(),
 			"time":    0.0,
 		}
-		if result.newAPIError != nil {
+		if result.unsupported {
+			resp["error_code"] = "channel_test_unsupported"
+			resp["message_key"] = resp["message"]
+		} else if result.newAPIError != nil {
 			resp["error_code"] = result.newAPIError.GetErrorCode()
 		}
 		c.JSON(http.StatusOK, resp)
@@ -977,7 +1101,10 @@ func testChannelForHealthCheck(ctx context.Context, channel *model.Channel, test
 	summary := channelTestSummary{}
 	isChannelEnabled := channel.Status == common.ChannelStatusEnabled
 	tik := time.Now()
-	result := testChannel(ctx, channel, testUserID, "", "", shouldUseStreamForAutomaticChannelTest(channel))
+	result := runChannelTest(ctx, channel, testUserID, "", "", shouldUseStreamForAutomaticChannelTest(channel), false)
+	if result.unsupported {
+		return summary
+	}
 	milliseconds := time.Since(tik).Milliseconds()
 	if ctx.Err() != nil {
 		return summary
