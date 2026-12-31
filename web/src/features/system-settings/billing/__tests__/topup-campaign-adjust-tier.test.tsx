@@ -22,11 +22,15 @@ import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { topupCampaignI18nResources } from '@/features/topup-campaign/i18n'
 import enLocale from '@/i18n/locales/en.json'
 import { api } from '@/lib/api'
+import {
+  DEFAULT_CURRENCY_CONFIG,
+  useSystemConfigStore,
+} from '@/stores/system-config-store'
 
 import { SettingsPageProvider } from '../../components/settings-page-context'
 import type {
@@ -36,6 +40,7 @@ import type {
 import { TopupCampaignSection } from '../topup-campaign-section'
 
 const nowSeconds = Math.floor(Date.now() / 1000)
+const QUOTA_PER_UNIT = 500000
 
 const periodsFixture = [
   {
@@ -90,55 +95,50 @@ function buildProgress(
       whitelisted: true,
       adjustable: true,
       unadjustable_reason: '',
+      quota_per_unit: QUOTA_PER_UNIT,
       tiers: [
         {
           tier_index: 1,
           min_amount: 100,
+          min_quota: 100 * QUOTA_PER_UNIT,
           bonus_amount: 10,
           cumulative_bonus_amount: 10,
-          reached: true,
-          amount_delta_usd: 0,
-          tier_bonus_delta_usd: 0,
-          selectable: false,
+          cumulative_bonus_quota: 10 * QUOTA_PER_UNIT,
+          reached: false,
+          amount_delta_quota: 100 * QUOTA_PER_UNIT,
+          amount_delta_usd: 100,
+          tier_bonus_delta_quota: 10 * QUOTA_PER_UNIT,
+          tier_bonus_delta_usd: 10,
+          selectable: true,
         },
         {
           tier_index: 2,
           min_amount: 300,
+          min_quota: 300 * QUOTA_PER_UNIT,
           bonus_amount: 40,
           cumulative_bonus_amount: 50,
+          cumulative_bonus_quota: 50 * QUOTA_PER_UNIT,
           reached: false,
-          amount_delta_usd: 200,
-          tier_bonus_delta_usd: 40,
+          amount_delta_quota: 300 * QUOTA_PER_UNIT,
+          amount_delta_usd: 300,
+          tier_bonus_delta_quota: 50 * QUOTA_PER_UNIT,
+          tier_bonus_delta_usd: 50,
           selectable: true,
         },
       ],
     },
     progress: {
-      cumulative_amount: 100,
-      cumulative_quota: 50000000,
-      tier_bonus_granted: 10,
-      tier_bonus_granted_quota: 5000000,
+      cumulative_amount: 0,
+      cumulative_quota: 0,
+      tier_bonus_granted: 0,
+      tier_bonus_granted_quota: 0,
       day_bonus_granted: 0,
       day_bonus_granted_quota: 0,
-      current_tier_index: 0,
-      current_tier_number: 1,
+      current_tier_index: -1,
+      current_tier_number: 0,
       top_reached: false,
     },
-    events: [
-      {
-        id: 1,
-        source: 'topup',
-        source_id: 101,
-        top_up_id: 101,
-        amount_quota: 50000000,
-        amount_usd: 100,
-        tier_bonus_granted: 5000000,
-        tier_bonus_granted_usd: 10,
-        day_bonus_granted: 0,
-        day_bonus_granted_usd: 0,
-        created_at: nowSeconds - 1200,
-      },
-    ],
+    events: [],
     server_time: nowSeconds,
     ...overrides,
   }
@@ -174,14 +174,60 @@ function renderSection() {
   )
 }
 
+function mockUserSearch() {
+  return {
+    data: {
+      success: true,
+      data: {
+        items: [
+          {
+            id: 42,
+            username: 'alice',
+            display_name: 'Alice Wonder',
+            email: 'alice@example.com',
+            group: 'default',
+            quota: 5000000,
+            used_quota: 0,
+            request_count: 0,
+            status: 1,
+            role: 1,
+            DeletedAt: null,
+          },
+          {
+            id: 99,
+            username: 'deleted-user',
+            display_name: 'Deleted',
+            email: 'deleted@example.com',
+            group: 'default',
+            quota: 0,
+            used_quota: 0,
+            request_count: 0,
+            status: 1,
+            role: 1,
+            DeletedAt: '2026-01-01T00:00:00Z',
+          },
+        ],
+        total: 2,
+        page: 1,
+        page_size: 20,
+      },
+    },
+  }
+}
+
 async function searchAndSelectAlice(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole('combobox', { name: 'Target user' }))
   const option = await screen.findByText('alice')
   await user.click(option)
 }
 
-describe('top-up campaign admin tier adjustment dialog', () => {
+describe('top-up campaign admin amount adjustment dialog', () => {
+  const previousConfig = useSystemConfigStore.getState().config
+
   beforeEach(() => {
+    useSystemConfigStore.getState().setConfig({
+      currency: { ...DEFAULT_CURRENCY_CONFIG },
+    })
     i18next.addResourceBundle(
       'en',
       'translation',
@@ -198,7 +244,12 @@ describe('top-up campaign admin tier adjustment dialog', () => {
     )
   })
 
-  it('defaults to the live period from the header button, previews switch OFF/ON, and submits both modes', async () => {
+  afterEach(() => {
+    useSystemConfigStore.getState().setConfig(previousConfig)
+    vi.restoreAllMocks()
+  })
+
+  it('auto-matches tier for decimal amount input, refreshes events table, and credits bonus when switch is ON', async () => {
     const user = userEvent.setup()
     const toastSuccess = vi.spyOn(toast, 'success')
     const postPayloads: Array<Record<string, unknown>> = []
@@ -206,52 +257,10 @@ describe('top-up campaign admin tier adjustment dialog', () => {
 
     vi.spyOn(api, 'get').mockImplementation(async (url) => {
       if (url.startsWith('/api/user/search')) {
-        return {
-          data: {
-            success: true,
-            data: {
-              items: [
-                {
-                  id: 42,
-                  username: 'alice',
-                  display_name: 'Alice Wonder',
-                  email: 'alice@example.com',
-                  group: 'default',
-                  quota: 5000000,
-                  used_quota: 0,
-                  request_count: 0,
-                  status: 1,
-                  role: 1,
-                  DeletedAt: null,
-                },
-                {
-                  id: 99,
-                  username: 'deleted-user',
-                  display_name: 'Deleted',
-                  email: 'deleted@example.com',
-                  group: 'default',
-                  quota: 0,
-                  used_quota: 0,
-                  request_count: 0,
-                  status: 1,
-                  role: 1,
-                  DeletedAt: '2026-01-01T00:00:00Z',
-                },
-              ],
-              total: 2,
-              page: 1,
-              page_size: 20,
-            },
-          },
-        }
+        return mockUserSearch()
       }
       if (url === '/api/topup/campaign/admin/user-progress') {
-        return {
-          data: {
-            success: true,
-            data: progressSnapshot,
-          },
-        }
+        return { data: { success: true, data: progressSnapshot } }
       }
       return { data: { success: true, data: [] } }
     })
@@ -259,39 +268,72 @@ describe('top-up campaign admin tier adjustment dialog', () => {
     vi.spyOn(api, 'post').mockImplementation(async (_url, body) => {
       const payload = body as Record<string, unknown>
       postPayloads.push(payload)
+      const amountUSD = Number(payload.amount_usd)
+      const amountQuota = Math.round(amountUSD * QUOTA_PER_UNIT)
       const grantBonus = Boolean(payload.grant_bonus)
       progressSnapshot = buildProgress({
         progress: {
-          cumulative_amount: 300,
-          cumulative_quota: 150000000,
-          tier_bonus_granted: 50,
-          tier_bonus_granted_quota: 25000000,
+          cumulative_amount: amountUSD,
+          cumulative_quota: amountQuota,
+          tier_bonus_granted: 10,
+          tier_bonus_granted_quota: 10 * QUOTA_PER_UNIT,
           day_bonus_granted: 0,
           day_bonus_granted_quota: 0,
-          current_tier_index: 1,
-          current_tier_number: 2,
-          top_reached: true,
+          current_tier_index: 0,
+          current_tier_number: 1,
+          top_reached: false,
         },
         campaign: {
           ...progressSnapshot.campaign,
-          tiers: progressSnapshot.campaign.tiers.map((tier) => ({
-            ...tier,
-            reached: true,
-            amount_delta_usd: 0,
-            tier_bonus_delta_usd: 0,
-            selectable: false,
-          })),
+          tiers: [
+            {
+              ...progressSnapshot.campaign.tiers[0],
+              reached: true,
+              amount_delta_quota: 0,
+              amount_delta_usd: 0,
+              tier_bonus_delta_quota: 0,
+              tier_bonus_delta_usd: 0,
+              selectable: false,
+            },
+            {
+              ...progressSnapshot.campaign.tiers[1],
+              reached: false,
+              amount_delta_quota: 300 * QUOTA_PER_UNIT - amountQuota,
+              amount_delta_usd: 300 - amountUSD,
+              tier_bonus_delta_quota: 40 * QUOTA_PER_UNIT,
+              tier_bonus_delta_usd: 40,
+              selectable: true,
+            },
+          ],
         },
+        events: [
+          {
+            id: 2,
+            source: 'admin',
+            source_id: 1,
+            top_up_id: 0,
+            amount_quota: amountQuota,
+            amount_usd: amountUSD,
+            tier_bonus_granted: 10 * QUOTA_PER_UNIT,
+            tier_bonus_granted_usd: 10,
+            day_bonus_granted: 0,
+            day_bonus_granted_usd: 0,
+            created_at: nowSeconds,
+          },
+        ],
       })
       const result: AdminAdjustTopupCampaignTierResult = {
         event_id: 2,
         source_id: 1,
-        amount_delta_quota: 100000000,
-        amount_delta_usd: 200,
-        tier_bonus_delta_quota: 20000000,
-        tier_bonus_delta_usd: 40,
-        wallet_credited_quota: grantBonus ? 20000000 : 0,
-        wallet_credited_usd: grantBonus ? 40 : 0,
+        amount_delta_quota: amountQuota,
+        amount_delta_usd: amountUSD,
+        cumulative_amount_quota: amountQuota,
+        cumulative_amount_usd: amountUSD,
+        matched_tier_index: 1,
+        tier_bonus_delta_quota: 10 * QUOTA_PER_UNIT,
+        tier_bonus_delta_usd: 10,
+        wallet_credited_quota: grantBonus ? 10 * QUOTA_PER_UNIT : 0,
+        wallet_credited_usd: grantBonus ? 10 : 0,
         grant_bonus: grantBonus,
         progress: progressSnapshot,
       }
@@ -307,16 +349,13 @@ describe('top-up campaign admin tier adjustment dialog', () => {
 
     await searchAndSelectAlice(user)
     expect(screen.queryByText('deleted-user')).not.toBeInTheDocument()
-
     expect(await within(dialog).findByText('Whitelisted')).toBeInTheDocument()
-    expect(within(dialog).getByText('Reached')).toBeInTheDocument()
-    expect(
-      within(dialog).getByRole('radio', { name: /Tier 1/ })
-    ).toHaveAttribute('aria-disabled', 'true')
 
-    const tier2Radio = within(dialog).getByRole('radio', { name: /Tier 2/ })
-    expect(tier2Radio).not.toHaveAttribute('aria-disabled', 'true')
-    await user.click(tier2Radio)
+    const amountInput = within(dialog).getByLabelText('Adjustment amount (USD)')
+    await user.type(amountInput, '150.25')
+
+    expect(within(dialog).getByText('Auto-matched')).toBeInTheDocument()
+    expect(within(dialog).getByText('+$150.25')).toBeInTheDocument()
 
     const grantSwitch = within(dialog).getByRole('switch', {
       name: 'Also grant the tier bonus delta to the user’s balance',
@@ -324,13 +363,12 @@ describe('top-up campaign admin tier adjustment dialog', () => {
     expect(grantSwitch).toHaveAttribute('aria-checked', 'false')
     expect(within(dialog).getByText('No wallet credit')).toBeInTheDocument()
 
-    // Toggle ON and verify preview highlights actual credit.
     await user.click(grantSwitch)
     expect(grantSwitch).toHaveAttribute('aria-checked', 'true')
     expect(
       within(dialog).getByText('Will be credited to user balance')
     ).toBeInTheDocument()
-    expect(within(dialog).getByText('+$40')).toBeInTheDocument()
+    expect(within(dialog).getByText('+$10')).toBeInTheDocument()
 
     await user.type(
       within(dialog).getByLabelText('Reason (optional)'),
@@ -344,56 +382,276 @@ describe('top-up campaign admin tier adjustment dialog', () => {
     expect(postPayloads[0]).toEqual({
       user_id: 42,
       campaign_key: 'live-campaign',
-      target_tier_index: 2,
+      amount_usd: 150.25,
       grant_bonus: true,
       reason: 'direct subscription',
     })
     expect(toastSuccess).toHaveBeenCalledWith(
-      'Tier adjusted and $40 credited to user balance'
+      'Recorded $150.25 and credited $10 to user balance'
     )
     expect(
-      await within(dialog).findByText(
-        'This user has already reached the highest tier; no adjustment is needed.'
-      )
+      await within(dialog).findByText('Admin adjustment')
     ).toBeInTheDocument()
+    expect(within(dialog).getByText('+$150.25')).toBeInTheDocument()
     expect(grantSwitch).toHaveAttribute('aria-checked', 'false')
-    expect(
-      within(dialog).getByRole('button', { name: 'Confirm adjustment' })
-    ).toBeDisabled()
   })
 
-  it('pre-selects an ended period from the row action, blocks submission, and handles server errors on active periods', async () => {
+  it('fills exact gap amount via quick-fill button and shows display currency equivalent for non-USD sites', async () => {
+    const user = userEvent.setup()
+    useSystemConfigStore.getState().setConfig({
+      currency: {
+        ...DEFAULT_CURRENCY_CONFIG,
+        quotaDisplayType: 'CNY',
+        usdExchangeRate: 7,
+      },
+    })
+    const progressSnapshot = buildProgress({
+      progress: {
+        cumulative_amount: 100,
+        cumulative_quota: 100 * QUOTA_PER_UNIT,
+        tier_bonus_granted: 10,
+        tier_bonus_granted_quota: 10 * QUOTA_PER_UNIT,
+        day_bonus_granted: 0,
+        day_bonus_granted_quota: 0,
+        current_tier_index: 0,
+        current_tier_number: 1,
+        top_reached: false,
+      },
+      campaign: {
+        ...buildProgress().campaign,
+        tiers: [
+          {
+            ...buildProgress().campaign.tiers[0],
+            reached: true,
+            amount_delta_quota: 0,
+            amount_delta_usd: 0,
+            tier_bonus_delta_quota: 0,
+            tier_bonus_delta_usd: 0,
+            selectable: false,
+          },
+          {
+            ...buildProgress().campaign.tiers[1],
+            reached: false,
+            amount_delta_quota: 200 * QUOTA_PER_UNIT,
+            amount_delta_usd: 200,
+            tier_bonus_delta_quota: 40 * QUOTA_PER_UNIT,
+            tier_bonus_delta_usd: 40,
+            selectable: true,
+          },
+        ],
+      },
+    })
+
+    vi.spyOn(api, 'get').mockImplementation(async (url) => {
+      if (url.startsWith('/api/user/search')) return mockUserSearch()
+      if (url === '/api/topup/campaign/admin/user-progress') {
+        return { data: { success: true, data: progressSnapshot } }
+      }
+      return { data: { success: true, data: [] } }
+    })
+
+    renderSection()
+    await user.click(screen.getByRole('button', { name: 'Adjust user tier' }))
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Adjust user campaign tier',
+    })
+    await searchAndSelectAlice(user)
+
+    await user.click(
+      await within(dialog).findByRole('button', {
+        name: 'Fill amount to reach tier 2',
+      })
+    )
+    expect(
+      within(dialog).getByLabelText('Adjustment amount (USD)')
+    ).toHaveValue(200)
+    expect(within(dialog).getByText('Auto-matched')).toBeInTheDocument()
+    expect(within(dialog).getByText(/Display equivalent:/)).toBeInTheDocument()
+  })
+
+  it('supports below-tier-1 amounts with switch ON and validates invalid amounts', async () => {
+    const user = userEvent.setup()
+    const toastSuccess = vi.spyOn(toast, 'success')
+    const postPayloads: Array<Record<string, unknown>> = []
+    const progressSnapshot = buildProgress()
+
+    vi.spyOn(api, 'get').mockImplementation(async (url) => {
+      if (url.startsWith('/api/user/search')) return mockUserSearch()
+      if (url === '/api/topup/campaign/admin/user-progress') {
+        return { data: { success: true, data: progressSnapshot } }
+      }
+      return { data: { success: true, data: [] } }
+    })
+    vi.spyOn(api, 'post').mockImplementation(async (_url, body) => {
+      postPayloads.push(body as Record<string, unknown>)
+      return {
+        data: {
+          success: true,
+          data: {
+            event_id: 3,
+            source_id: 2,
+            amount_delta_quota: 60 * QUOTA_PER_UNIT,
+            amount_delta_usd: 60,
+            cumulative_amount_quota: 60 * QUOTA_PER_UNIT,
+            cumulative_amount_usd: 60,
+            matched_tier_index: 0,
+            tier_bonus_delta_quota: 0,
+            tier_bonus_delta_usd: 0,
+            wallet_credited_quota: 0,
+            wallet_credited_usd: 0,
+            grant_bonus: true,
+            progress: progressSnapshot,
+          },
+        },
+      }
+    })
+
+    renderSection()
+    await user.click(screen.getByRole('button', { name: 'Adjust user tier' }))
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Adjust user campaign tier',
+    })
+    await searchAndSelectAlice(user)
+
+    const amountInput = await within(dialog).findByLabelText(
+      'Adjustment amount (USD)'
+    )
+    const submitButton = within(dialog).getByRole('button', {
+      name: 'Confirm adjustment',
+    })
+
+    for (const invalidVal of ['0', '-10', '1000001']) {
+      await user.clear(amountInput)
+      await user.type(amountInput, invalidVal)
+      expect(within(dialog).getByRole('alert')).toHaveTextContent(
+        'Adjustment amount must be greater than 0 and cannot exceed 1,000,000 USD'
+      )
+      expect(submitButton).toBeDisabled()
+    }
+
+    await user.clear(amountInput)
+    await user.type(amountInput, '60')
+    await user.click(
+      within(dialog).getByRole('switch', {
+        name: 'Also grant the tier bonus delta to the user’s balance',
+      })
+    )
+    expect(
+      within(dialog).getByText(
+        'No new tier unlocked yet; only cumulative amount will be recorded'
+      )
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByText('No new tier bonus to credit')
+    ).toBeInTheDocument()
+
+    await user.click(submitButton)
+    await waitFor(() => expect(postPayloads).toHaveLength(1))
+    expect(postPayloads[0]).toEqual({
+      user_id: 42,
+      campaign_key: 'live-campaign',
+      amount_usd: 60,
+      grant_bonus: true,
+      reason: '',
+    })
+    expect(toastSuccess).toHaveBeenCalledWith(
+      'Recorded $60 without crediting user balance'
+    )
+  })
+
+  it('keeps the form enabled when the user has already reached the top tier', async () => {
+    const user = userEvent.setup()
+    const postPayloads: Array<Record<string, unknown>> = []
+    const topProgress = buildProgress({
+      progress: {
+        cumulative_amount: 350,
+        cumulative_quota: 350 * QUOTA_PER_UNIT,
+        tier_bonus_granted: 50,
+        tier_bonus_granted_quota: 50 * QUOTA_PER_UNIT,
+        day_bonus_granted: 0,
+        day_bonus_granted_quota: 0,
+        current_tier_index: 1,
+        current_tier_number: 2,
+        top_reached: true,
+      },
+      campaign: {
+        ...buildProgress().campaign,
+        tiers: buildProgress().campaign.tiers.map((tier) => ({
+          ...tier,
+          reached: true,
+          selectable: false,
+          amount_delta_quota: 0,
+          amount_delta_usd: 0,
+          tier_bonus_delta_quota: 0,
+          tier_bonus_delta_usd: 0,
+        })),
+      },
+    })
+
+    vi.spyOn(api, 'get').mockImplementation(async (url) => {
+      if (url.startsWith('/api/user/search')) return mockUserSearch()
+      if (url === '/api/topup/campaign/admin/user-progress') {
+        return { data: { success: true, data: topProgress } }
+      }
+      return { data: { success: true, data: [] } }
+    })
+    vi.spyOn(api, 'post').mockImplementation(async (_url, body) => {
+      postPayloads.push(body as Record<string, unknown>)
+      return {
+        data: {
+          success: true,
+          data: {
+            event_id: 4,
+            source_id: 3,
+            amount_delta_quota: 100 * QUOTA_PER_UNIT,
+            amount_delta_usd: 100,
+            cumulative_amount_quota: 450 * QUOTA_PER_UNIT,
+            cumulative_amount_usd: 450,
+            matched_tier_index: 2,
+            tier_bonus_delta_quota: 0,
+            tier_bonus_delta_usd: 0,
+            wallet_credited_quota: 0,
+            wallet_credited_usd: 0,
+            grant_bonus: false,
+            progress: topProgress,
+          },
+        },
+      }
+    })
+
+    renderSection()
+    await user.click(screen.getByRole('button', { name: 'Adjust user tier' }))
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Adjust user campaign tier',
+    })
+    await searchAndSelectAlice(user)
+
+    expect(
+      await within(dialog).findByText(
+        'This user has already reached the highest tier. You can still record an additional amount, with no additional tier bonus.'
+      )
+    ).toBeInTheDocument()
+    const amountInput = within(dialog).getByLabelText('Adjustment amount (USD)')
+    expect(amountInput).toBeEnabled()
+    await user.type(amountInput, '100')
+    expect(
+      within(dialog).getByText(
+        'Highest tier already reached; only cumulative amount will be recorded'
+      )
+    ).toBeInTheDocument()
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Confirm adjustment' })
+    )
+    await waitFor(() => expect(postPayloads).toHaveLength(1))
+    expect(postPayloads[0].amount_usd).toBe(100)
+  })
+
+  it('pre-selects an ended period from the row action, blocks submission, and handles server errors', async () => {
     const user = userEvent.setup()
     const toastError = vi.spyOn(toast, 'error')
 
     vi.spyOn(api, 'get').mockImplementation(async (url, config) => {
-      if (url.startsWith('/api/user/search')) {
-        return {
-          data: {
-            success: true,
-            data: {
-              items: [
-                {
-                  id: 42,
-                  username: 'alice',
-                  display_name: 'Alice',
-                  email: 'alice@example.com',
-                  group: 'default',
-                  quota: 0,
-                  used_quota: 0,
-                  request_count: 0,
-                  status: 1,
-                  role: 1,
-                  DeletedAt: null,
-                },
-              ],
-              total: 1,
-              page: 1,
-              page_size: 20,
-            },
-          },
-        }
-      }
+      if (url.startsWith('/api/user/search')) return mockUserSearch()
       if (url === '/api/topup/campaign/admin/user-progress') {
         const key = (config?.params as { campaign_key?: string } | undefined)
           ?.campaign_key
@@ -422,7 +680,8 @@ describe('top-up campaign admin tier adjustment dialog', () => {
     vi.spyOn(api, 'post').mockResolvedValue({
       data: {
         success: false,
-        message: 'User has already reached or exceeded the target tier',
+        message:
+          'Adjustment amount must be greater than 0 and cannot exceed 1,000,000 USD',
       },
     })
 
@@ -443,10 +702,12 @@ describe('top-up campaign admin tier adjustment dialog', () => {
 
     await searchAndSelectAlice(user)
     expect(
+      await within(dialog).findByLabelText('Adjustment amount (USD)')
+    ).toBeDisabled()
+    expect(
       within(dialog).getByRole('button', { name: 'Confirm adjustment' })
     ).toBeDisabled()
 
-    // Close and open on live-campaign to verify error handling does not report success.
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     await user.click(
       screen.getByRole('button', {
@@ -457,101 +718,14 @@ describe('top-up campaign admin tier adjustment dialog', () => {
       name: 'Adjust user campaign tier',
     })
     await searchAndSelectAlice(user)
-    await user.click(
-      await within(liveDialog).findByRole('radio', { name: /Tier 2/ })
+    await user.type(
+      await within(liveDialog).findByLabelText('Adjustment amount (USD)'),
+      '100'
     )
     await user.click(
       within(liveDialog).getByRole('button', { name: 'Confirm adjustment' })
     )
 
     await waitFor(() => expect(toastError).toHaveBeenCalled())
-  })
-
-  it('submits with grant bonus switch OFF by default and reports no wallet credit', async () => {
-    const user = userEvent.setup()
-    const toastSuccess = vi.spyOn(toast, 'success')
-    const postPayloads: Array<Record<string, unknown>> = []
-    const progressSnapshot = buildProgress()
-
-    vi.spyOn(api, 'get').mockImplementation(async (url) => {
-      if (url.startsWith('/api/user/search')) {
-        return {
-          data: {
-            success: true,
-            data: {
-              items: [
-                {
-                  id: 42,
-                  username: 'alice',
-                  display_name: 'Alice',
-                  email: 'alice@example.com',
-                  group: 'default',
-                  quota: 0,
-                  used_quota: 0,
-                  request_count: 0,
-                  status: 1,
-                  role: 1,
-                  DeletedAt: null,
-                },
-              ],
-              total: 1,
-              page: 1,
-              page_size: 20,
-            },
-          },
-        }
-      }
-      if (url === '/api/topup/campaign/admin/user-progress') {
-        return { data: { success: true, data: progressSnapshot } }
-      }
-      return { data: { success: true, data: [] } }
-    })
-
-    vi.spyOn(api, 'post').mockImplementation(async (_url, body) => {
-      postPayloads.push(body as Record<string, unknown>)
-      return {
-        data: {
-          success: true,
-          data: {
-            event_id: 3,
-            source_id: 2,
-            amount_delta_quota: 100000000,
-            amount_delta_usd: 200,
-            tier_bonus_delta_quota: 20000000,
-            tier_bonus_delta_usd: 40,
-            wallet_credited_quota: 0,
-            wallet_credited_usd: 0,
-            grant_bonus: false,
-            progress: progressSnapshot,
-          },
-        },
-      }
-    })
-
-    renderSection()
-    await user.click(screen.getByRole('button', { name: 'Adjust user tier' }))
-    const dialog = await screen.findByRole('dialog', {
-      name: 'Adjust user campaign tier',
-    })
-    await searchAndSelectAlice(user)
-    await user.click(
-      await within(dialog).findByRole('radio', { name: /Tier 2/ })
-    )
-    expect(within(dialog).getByText('$0')).toBeInTheDocument()
-    await user.click(
-      within(dialog).getByRole('button', { name: 'Confirm adjustment' })
-    )
-
-    await waitFor(() => expect(postPayloads).toHaveLength(1))
-    expect(postPayloads[0]).toEqual({
-      user_id: 42,
-      campaign_key: 'live-campaign',
-      target_tier_index: 2,
-      grant_bonus: false,
-      reason: '',
-    })
-    expect(toastSuccess).toHaveBeenCalledWith(
-      'Tier adjusted without crediting user balance'
-    )
   })
 })

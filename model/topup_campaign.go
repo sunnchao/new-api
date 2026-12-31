@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -12,6 +13,7 @@ import (
 	sqlitedriver "github.com/glebarez/go-sqlite"
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/shopspring/decimal"
 
 	"gorm.io/gorm"
 )
@@ -34,11 +36,10 @@ var (
 	ErrTopupCampaignPeriodNotFound     = common.NewMessage("Campaign period not found")
 	ErrTopupCampaignPeriodNotStarted   = common.NewMessage("This campaign period has not started yet and cannot be adjusted")
 	ErrTopupCampaignPeriodEnded        = common.NewMessage("This campaign period has already ended and cannot be adjusted")
-	ErrTopupCampaignInvalidTier        = common.NewMessage("Invalid target tier")
+	ErrTopupCampaignInvalidAmount      = common.NewMessage("Adjustment amount must be greater than 0 and cannot exceed 1,000,000 USD")
 	ErrTopupCampaignReasonTooLong      = common.NewMessage("Reason cannot exceed 200 characters")
 	ErrTopupCampaignUserNotFound       = common.NewMessage("User does not exist")
 	ErrTopupCampaignUserNotWhitelisted = common.NewMessage("User is not in this campaign period's whitelist")
-	ErrTopupCampaignTierAlreadyReached = common.NewMessage("User has already reached or exceeded the target tier")
 
 	// adminTopupCampaignSourceIDHook lets tests inject a duplicate source_id
 	// candidate to verify retry handling deterministically.
@@ -319,17 +320,18 @@ type AdminTopupCampaignProgressSnapshot struct {
 	Events          []TopupCampaignEvent
 }
 
-// AdminTopupCampaignTierAdjustInput describes an admin manual tier adjustment.
-// TargetTierIndex is 1-based to match the UI tier labels.
+// AdminTopupCampaignTierAdjustInput describes an admin manual amount adjustment.
+// AmountUSD is expressed in system USD credit units, matching tier thresholds.
 type AdminTopupCampaignTierAdjustInput struct {
-	UserId          int
-	CampaignKey     string
-	TargetTierIndex int
-	GrantBonus      bool
-	Reason          string
+	UserId      int
+	CampaignKey string
+	AmountUSD   float64
+	GrantBonus  bool
+	Reason      string
 }
 
 // AdminTopupCampaignTierAdjustResult reports the committed event and deltas.
+// MatchedTierIndex is 1-based (0 means below tier 1, 1..N means tier 1..N).
 type AdminTopupCampaignTierAdjustResult struct {
 	Event               TopupCampaignEvent
 	User                AdminTopupCampaignUser
@@ -338,7 +340,7 @@ type AdminTopupCampaignTierAdjustResult struct {
 	After               TopupCampaignProgress
 	BeforeTierIndex     int
 	AfterTierIndex      int
-	TargetTierIndex     int
+	MatchedTierIndex    int
 	AmountDeltaQuota    int64
 	TierBonusDeltaQuota int64
 	WalletCreditedQuota int64
@@ -431,11 +433,12 @@ func getAdminUserTopupCampaignProgressAt(userId int, campaignKey string, now tim
 	}, nil
 }
 
-// AdminAdjustUserTopupCampaignTier raises one user's cumulative campaign
-// progress and recorded tier bonus to match target tier index (1-based). When
-// GrantBonus is true, only the newly unlocked tier bonus delta is credited to
-// the user's wallet quota in the same transaction; bonus day percentage rewards
-// are never triggered by manual tier adjustments.
+// AdminAdjustUserTopupCampaignTier records an incremental USD credit amount
+// for one user in a running campaign period, automatically matches the highest
+// reached tier, and records any newly unlocked tier bonus delta. When
+// GrantBonus is true and the delta is positive, only the newly unlocked tier
+// bonus delta is credited to the user's wallet quota in the same transaction;
+// bonus day percentage rewards are never triggered by manual adjustments.
 func AdminAdjustUserTopupCampaignTier(input AdminTopupCampaignTierAdjustInput) (*AdminTopupCampaignTierAdjustResult, error) {
 	return adminAdjustUserTopupCampaignTierAt(input, time.Now())
 }
@@ -447,6 +450,21 @@ func adminAdjustUserTopupCampaignTierAt(input AdminTopupCampaignTierAdjustInput,
 	reason := strings.TrimSpace(input.Reason)
 	if utf8.RuneCountInString(reason) > maxAdminTopupCampaignReasonRunes {
 		return nil, ErrTopupCampaignReasonTooLong
+	}
+	if math.IsNaN(input.AmountUSD) || math.IsInf(input.AmountUSD, 0) || input.AmountUSD <= 0 || input.AmountUSD > operation_setting.TopupCampaignMaxAmountUSD {
+		return nil, ErrTopupCampaignInvalidAmount
+	}
+	if common.QuotaPerUnit <= 0 {
+		return nil, ErrTopupCampaignInvalidAmount
+	}
+	amountDecimal := decimal.NewFromFloat(input.AmountUSD).Mul(decimal.NewFromFloat(common.QuotaPerUnit))
+	amountQuotaInt, err := common.WalletQuotaFromDecimalStrict(amountDecimal)
+	if err != nil {
+		return nil, ErrWalletQuotaLimitExceeded
+	}
+	amountQuota := int64(amountQuotaInt)
+	if amountQuota <= 0 {
+		return nil, ErrTopupCampaignInvalidAmount
 	}
 	setting := operation_setting.GetTopupCampaignSetting()
 	if !setting.Enabled {
@@ -466,15 +484,6 @@ func adminAdjustUserTopupCampaignTierAt(input AdminTopupCampaignTierAdjustInput,
 	if !period.ActiveAt(now) || nowUnix < period.StartTime || nowUnix > period.EndTime {
 		return nil, ErrTopupCampaignPeriodEnded
 	}
-	if input.TargetTierIndex < 1 || input.TargetTierIndex > len(period.Tiers) {
-		return nil, ErrTopupCampaignInvalidTier
-	}
-	targetTier := period.Tiers[input.TargetTierIndex-1]
-	targetMinQuota := period.TierMinQuota(targetTier)
-	if targetMinQuota <= 0 {
-		return nil, ErrTopupCampaignInvalidTier
-	}
-	targetTotalTierBonus := period.UnlockedTierBonusQuota(targetMinQuota)
 
 	var (
 		adjustResult          AdminTopupCampaignTierAdjustResult
@@ -506,11 +515,11 @@ func adminAdjustUserTopupCampaignTierAt(input AdminTopupCampaignTierAdjustInput,
 				return err
 			}
 
-			amountDelta := max(int64(0), targetMinQuota-sums.AmountQuota)
-			tierBonusDelta := max(int64(0), targetTotalTierBonus-sums.TierBonusGranted)
-			if amountDelta == 0 && tierBonusDelta == 0 {
-				return ErrTopupCampaignTierAlreadyReached
+			if sums.AmountQuota > int64(common.MaxWalletQuota)-amountQuota {
+				return ErrWalletQuotaLimitExceeded
 			}
+			newCumulativeQuota := sums.AmountQuota + amountQuota
+			tierBonusDelta := max(int64(0), period.UnlockedTierBonusQuota(newCumulativeQuota)-sums.TierBonusGranted)
 
 			var maxSourceID int64
 			if err := tx.Model(&TopupCampaignEvent{}).
@@ -531,7 +540,7 @@ func adminAdjustUserTopupCampaignTierAt(input AdminTopupCampaignTierAdjustInput,
 				TopUpId:          0,
 				UserId:           user.Id,
 				CampaignKey:      period.CampaignKey,
-				AmountQuota:      amountDelta,
+				AmountQuota:      amountQuota,
 				TierBonusGranted: tierBonusDelta,
 				DayBonusQuota:    0,
 				DayBonusGranted:  0,
@@ -566,10 +575,12 @@ func adminAdjustUserTopupCampaignTierAt(input AdminTopupCampaignTierAdjustInput,
 				DayBonusGranted:  sums.DayBonusGranted,
 			}
 			after := TopupCampaignProgress{
-				AmountQuota:      sums.AmountQuota + amountDelta,
+				AmountQuota:      newCumulativeQuota,
 				TierBonusGranted: sums.TierBonusGranted + tierBonusDelta,
 				DayBonusGranted:  sums.DayBonusGranted,
 			}
+			beforeTierIndex := period.ReachedTierIndex(before.AmountQuota)
+			afterTierIndex := period.ReachedTierIndex(after.AmountQuota)
 			userSnapshot := toAdminTopupCampaignUser(user)
 			userSnapshot.Quota = walletAfter
 			adjustResult = AdminTopupCampaignTierAdjustResult{
@@ -578,10 +589,10 @@ func adminAdjustUserTopupCampaignTierAt(input AdminTopupCampaignTierAdjustInput,
 				Period:              period,
 				Before:              before,
 				After:               after,
-				BeforeTierIndex:     period.ReachedTierIndex(before.AmountQuota),
-				AfterTierIndex:      period.ReachedTierIndex(after.AmountQuota),
-				TargetTierIndex:     input.TargetTierIndex,
-				AmountDeltaQuota:    amountDelta,
+				BeforeTierIndex:     beforeTierIndex,
+				AfterTierIndex:      afterTierIndex,
+				MatchedTierIndex:    afterTierIndex + 1,
+				AmountDeltaQuota:    amountQuota,
 				TierBonusDeltaQuota: tierBonusDelta,
 				WalletCreditedQuota: walletCredited,
 				WalletQuotaBefore:   user.Quota,

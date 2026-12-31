@@ -28,8 +28,13 @@ import { LoadingState } from '@/components/loading-state'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  InputGroupText,
+} from '@/components/ui/input-group'
 import { Label } from '@/components/ui/label'
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import {
   Select,
   SelectContent,
@@ -38,18 +43,33 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
 import type { User } from '@/features/users/types'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatCurrencyFromUSD } from '@/lib/currency'
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
+import {
+  computeAdminAdjustPreview,
+  formatQuickFillAmountUSD,
+  MAX_ADMIN_ADJUST_AMOUNT_USD,
+  parseAdjustAmountInput,
+  type ParsedAdjustAmount,
+} from './topup-campaign-adjust-preview'
 import {
   adjustAdminUserTopupCampaignTier,
   getAdminUserTopupCampaignProgress,
   type AdminTopupCampaignEventItem,
-  type AdminTopupCampaignTierStatus,
   type AdminTopupCampaignUserProgressData,
 } from './topup-campaign-admin-api'
 import {
@@ -104,11 +124,55 @@ function formatEventTime(
 }
 
 function formatTierName(
-  tierIndex: number,
+  tierNumber: number,
   t: (key: string, options?: Record<string, unknown>) => string
 ): string {
-  if (tierIndex <= 0) return t('No tier yet')
-  return t('Tier {{index}}', { index: tierIndex })
+  if (tierNumber <= 0) return t('No tier yet')
+  return t('Tier {{index}}', { index: tierNumber })
+}
+
+function amountErrorMessage(
+  parsed: ParsedAdjustAmount,
+  t: (key: string) => string
+): string | null {
+  if (parsed.status === 'invalid_number') {
+    return t('Enter a valid number')
+  }
+  if (parsed.status === 'non_positive' || parsed.status === 'exceeds_max') {
+    return t(
+      'Adjustment amount must be greater than 0 and cannot exceed 1,000,000 USD'
+    )
+  }
+  if (parsed.status === 'below_min_quota') {
+    return t('The amount is too small to convert into a valid quota unit')
+  }
+  return null
+}
+
+function tierBonusDeltaHint(
+  alreadyTopTier: boolean,
+  t: (key: string) => string
+): string {
+  if (alreadyTopTier) {
+    return t(
+      'Highest tier already reached; only cumulative amount will be recorded'
+    )
+  }
+  return t('No new tier unlocked yet; only cumulative amount will be recorded')
+}
+
+function walletCreditHint(
+  walletCreditUSD: number,
+  grantBonus: boolean,
+  t: (key: string) => string
+): string {
+  if (walletCreditUSD > 0) {
+    return t('Will be credited to user balance')
+  }
+  if (grantBonus) {
+    return t('No new tier bonus to credit')
+  }
+  return t('No wallet credit')
 }
 
 export function TopupCampaignAdjustTierDialog(props: {
@@ -120,19 +184,23 @@ export function TopupCampaignAdjustTierDialog(props: {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const queryClient = useQueryClient()
+  const quotaDisplayType = useSystemConfigStore(
+    (state) => state.config.currency.quotaDisplayType
+  )
+  const fallbackQuotaPerUnit = useSystemConfigStore(
+    (state) => state.config.currency.quotaPerUnit
+  )
 
   const money = (value: number) =>
     formatCurrencyFromUSD(value, {
       locale,
       digitsLarge: 2,
-      digitsSmall: 2,
+      digitsSmall: 4,
     })
 
   const [campaignKey, setCampaignKey] = useState(props.initialCampaignKey)
   const [selectedUser, setSelectedUser] = useState<User | null>(null)
-  const [selectedTierIndex, setSelectedTierIndex] = useState<number | null>(
-    null
-  )
+  const [amountInput, setAmountInput] = useState('')
   const [grantBonus, setGrantBonus] = useState(false)
   const [reason, setReason] = useState('')
 
@@ -183,17 +251,25 @@ export function TopupCampaignAdjustTierDialog(props: {
   const data: AdminTopupCampaignUserProgressData | undefined =
     progressQuery.data
 
-  const selectableTiers = useMemo(
-    () => data?.campaign.tiers.filter((tier) => tier.selectable) ?? [],
-    [data]
+  const effectiveQuotaPerUnit =
+    data?.campaign.quota_per_unit ?? fallbackQuotaPerUnit
+
+  const parsedAmount = useMemo(
+    () => parseAdjustAmountInput(amountInput, effectiveQuotaPerUnit),
+    [amountInput, effectiveQuotaPerUnit]
   )
 
-  const selectedTier: AdminTopupCampaignTierStatus | undefined = useMemo(() => {
-    if (selectedTierIndex === null) return undefined
-    return data?.campaign.tiers.find(
-      (tier) => tier.tier_index === selectedTierIndex && tier.selectable
+  const amountError = amountErrorMessage(parsedAmount, t)
+
+  const preview = useMemo(() => {
+    if (!data || parsedAmount.status !== 'valid') return null
+    return computeAdminAdjustPreview(
+      data,
+      parsedAmount.amountUSD,
+      parsedAmount.amountQuota,
+      grantBonus
     )
-  }, [data, selectedTierIndex])
+  }, [data, parsedAmount, grantBonus])
 
   const adjustMutation = useMutation({
     meta: { errorToast: false },
@@ -208,14 +284,19 @@ export function TopupCampaignAdjustTierDialog(props: {
       void queryClient.invalidateQueries({ queryKey: ['topup-campaign'] })
       if (result.grant_bonus && result.wallet_credited_usd > 0) {
         toast.success(
-          t('Tier adjusted and {{amount}} credited to user balance', {
-            amount: money(result.wallet_credited_usd),
+          t('Recorded {{amount}} and credited {{bonus}} to user balance', {
+            amount: money(result.amount_delta_usd),
+            bonus: money(result.wallet_credited_usd),
           })
         )
       } else {
-        toast.success(t('Tier adjusted without crediting user balance'))
+        toast.success(
+          t('Recorded {{amount}} without crediting user balance', {
+            amount: money(result.amount_delta_usd),
+          })
+        )
       }
-      setSelectedTierIndex(null)
+      setAmountInput('')
       setGrantBonus(false)
       setReason('')
     },
@@ -227,21 +308,27 @@ export function TopupCampaignAdjustTierDialog(props: {
   const handleCampaignChange = (nextKey: string | null) => {
     if (!nextKey || nextKey === campaignKey) return
     setCampaignKey(nextKey)
-    setSelectedTierIndex(null)
+    setAmountInput('')
   }
 
   const handleUserChange = (user: User | null) => {
     setSelectedUser(user)
-    setSelectedTierIndex(null)
+    setAmountInput('')
   }
 
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!selectedUser || !data?.campaign.adjustable || !selectedTier) return
+    if (
+      !selectedUser ||
+      !data?.campaign.adjustable ||
+      parsedAmount.status !== 'valid'
+    ) {
+      return
+    }
     adjustMutation.mutate({
       user_id: selectedUser.id,
       campaign_key: campaignKey,
-      target_tier_index: selectedTier.tier_index,
+      amount_usd: parsedAmount.amountUSD,
       grant_bonus: grantBonus,
       reason: reason.trim(),
     })
@@ -257,10 +344,13 @@ export function TopupCampaignAdjustTierDialog(props: {
     selectedUser !== null &&
     data !== undefined &&
     data.campaign.adjustable &&
-    selectedTier !== undefined
+    parsedAmount.status === 'valid'
 
-  const walletCreditAmount =
-    grantBonus && selectedTier ? selectedTier.tier_bonus_delta_usd : 0
+  const inputsDisabled =
+    adjustMutation.isPending || data === undefined || !data.campaign.adjustable
+
+  const showDisplayEquivalent =
+    quotaDisplayType !== 'USD' && parsedAmount.status === 'valid'
 
   return (
     <Dialog
@@ -270,7 +360,7 @@ export function TopupCampaignAdjustTierDialog(props: {
       }}
       title={t('Adjust user campaign tier')}
       description={t(
-        'Manually raise a user’s cumulative progress and tier status in a running campaign period.'
+        'Record an adjustment amount in a running campaign period to automatically match tiers and calculate bonus deltas.'
       )}
       contentHeight='min(74vh, 760px)'
       showCloseButton={!adjustMutation.isPending}
@@ -442,6 +532,17 @@ export function TopupCampaignAdjustTierDialog(props: {
                 </Alert>
               ) : null}
 
+              {data.campaign.adjustable && data.progress.top_reached ? (
+                <Alert>
+                  <CheckCircle2 className='size-4' aria-hidden='true' />
+                  <AlertDescription>
+                    {t(
+                      'This user has already reached the highest tier. You can still record an additional amount, with no additional tier bonus.'
+                    )}
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+
               <div className='space-y-2 border-t pt-3'>
                 <p className='text-xs font-medium'>
                   {t('Recent campaign events')}
@@ -451,128 +552,187 @@ export function TopupCampaignAdjustTierDialog(props: {
                     {t('No events recorded in this period yet.')}
                   </p>
                 ) : (
-                  <div className='max-h-36 space-y-1.5 overflow-y-auto pr-1'>
-                    {data.events.map((eventItem) => (
-                      <div
-                        key={eventItem.id}
-                        className='bg-background flex flex-wrap items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs'
-                      >
-                        <div className='flex items-center gap-2'>
-                          <Badge
-                            variant={
-                              eventItem.source === 'admin'
-                                ? 'secondary'
-                                : 'outline'
-                            }
-                          >
-                            {eventSourceLabel(eventItem.source, t)}
-                          </Badge>
-                          <span className='font-medium'>
-                            +{money(eventItem.amount_usd)}
-                          </span>
-                          <span className='text-muted-foreground'>
-                            {t('Tier bonus')}:{' '}
-                            {money(eventItem.tier_bonus_granted_usd)}
-                          </span>
-                        </div>
-                        <span className='text-muted-foreground font-mono text-[11px]'>
-                          {formatEventTime(eventItem.created_at, locale)}
-                        </span>
-                      </div>
-                    ))}
+                  <div className='bg-background max-h-44 overflow-auto rounded-lg border'>
+                    <Table withContainer={false}>
+                      <TableHeader>
+                        <TableRow className='h-8'>
+                          <TableHead className='h-8 px-2.5 text-xs'>
+                            {t('Source')}
+                          </TableHead>
+                          <TableHead className='h-8 px-2.5 text-xs'>
+                            {t('Recorded amount')}
+                          </TableHead>
+                          <TableHead className='h-8 px-2.5 text-xs'>
+                            {t('Tier bonus')}
+                          </TableHead>
+                          <TableHead className='h-8 px-2.5 text-right text-xs'>
+                            {t('Time')}
+                          </TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody className='[&>tr]:h-9'>
+                        {data.events.map((eventItem) => (
+                          <TableRow key={eventItem.id}>
+                            <TableCell className='px-2.5 py-1.5 text-xs'>
+                              <Badge
+                                variant={
+                                  eventItem.source === 'admin'
+                                    ? 'secondary'
+                                    : 'outline'
+                                }
+                              >
+                                {eventSourceLabel(eventItem.source, t)}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className='px-2.5 py-1.5 text-xs font-medium'>
+                              +{money(eventItem.amount_usd)}
+                            </TableCell>
+                            <TableCell className='text-muted-foreground px-2.5 py-1.5 text-xs'>
+                              {money(eventItem.tier_bonus_granted_usd)}
+                            </TableCell>
+                            <TableCell className='text-muted-foreground px-2.5 py-1.5 text-right font-mono text-[11px]'>
+                              {formatEventTime(eventItem.created_at, locale)}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
                   </div>
                 )}
               </div>
             </div>
 
             <div className='space-y-2'>
-              <Label>{t('Target tier')}</Label>
-              {selectableTiers.length === 0 ? (
-                <Alert>
-                  <CheckCircle2 className='size-4' aria-hidden='true' />
-                  <AlertDescription>
-                    {t(
-                      'This user has already reached the highest tier; no adjustment is needed.'
-                    )}
-                  </AlertDescription>
-                </Alert>
-              ) : (
-                <RadioGroup
-                  value={
-                    selectedTierIndex !== null ? String(selectedTierIndex) : ''
-                  }
-                  onValueChange={(value) => {
-                    const parsed = Number(value)
-                    if (Number.isInteger(parsed) && parsed > 0) {
-                      setSelectedTierIndex(parsed)
-                    }
-                  }}
-                >
-                  {data.campaign.tiers.map((tier) => {
-                    const radioId = `adjust-tier-${tier.tier_index}`
-                    const tierDisabled =
-                      adjustMutation.isPending ||
-                      !data.campaign.adjustable ||
-                      !tier.selectable
-                    const isSelected =
-                      selectedTier?.tier_index === tier.tier_index
-                    return (
-                      <label
-                        key={tier.tier_index}
-                        htmlFor={radioId}
-                        className={cn(
-                          'flex items-start gap-3 rounded-xl border p-3 transition-colors',
-                          tierDisabled
-                            ? 'bg-muted/40 cursor-not-allowed opacity-60'
-                            : 'hover:bg-accent/40 cursor-pointer',
-                          isSelected && 'border-primary bg-primary/5'
-                        )}
-                      >
-                        <RadioGroupItem
-                          id={radioId}
-                          value={String(tier.tier_index)}
-                          disabled={tierDisabled}
-                          className='mt-0.5'
-                        />
-                        <div className='min-w-0 flex-1 space-y-1'>
-                          <div className='flex flex-wrap items-center justify-between gap-2'>
-                            <div className='flex items-center gap-2'>
-                              <span className='text-sm font-medium'>
-                                {t('Tier {{index}}', {
-                                  index: tier.tier_index,
-                                })}
-                              </span>
-                              <span className='text-muted-foreground text-xs'>
-                                {t('Threshold')}: {money(tier.min_amount)}
-                              </span>
-                            </div>
-                            {!tier.selectable ? (
-                              <Badge variant='outline'>{t('Reached')}</Badge>
-                            ) : null}
-                          </div>
-                          <div className='text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-xs'>
-                            <span>
-                              {t('Single-tier bonus')}:{' '}
-                              {money(tier.bonus_amount)}
-                            </span>
-                            <span>
-                              {t('Cumulative tier bonus')}:{' '}
-                              {money(tier.cumulative_bonus_amount)}
-                            </span>
-                            {tier.selectable ? (
-                              <span className='text-foreground font-medium'>
-                                {t('Delta')}: +{money(tier.amount_delta_usd)} /{' '}
-                                {t('Bonus delta')}:{' '}
-                                {money(tier.tier_bonus_delta_usd)}
-                              </span>
-                            ) : null}
-                          </div>
-                        </div>
-                      </label>
+              <Label htmlFor='adjust-amount-usd'>
+                {t('Adjustment amount (USD)')}
+              </Label>
+              <InputGroup>
+                <InputGroupAddon align='inline-start'>
+                  <InputGroupText>$</InputGroupText>
+                </InputGroupAddon>
+                <InputGroupInput
+                  id='adjust-amount-usd'
+                  type='number'
+                  inputMode='decimal'
+                  min={0}
+                  max={MAX_ADMIN_ADJUST_AMOUNT_USD}
+                  step='any'
+                  value={amountInput}
+                  onChange={(event) => setAmountInput(event.target.value)}
+                  disabled={inputsDisabled}
+                  aria-invalid={amountError !== null}
+                  aria-describedby='adjust-amount-hint'
+                  placeholder={t('For example: 150 or 99.5')}
+                />
+                <InputGroupAddon align='inline-end'>
+                  <InputGroupText>USD</InputGroupText>
+                </InputGroupAddon>
+              </InputGroup>
+              {amountError ? (
+                <p role='alert' className='text-destructive text-xs'>
+                  {amountError}
+                </p>
+              ) : null}
+              <p
+                id='adjust-amount-hint'
+                className='text-muted-foreground text-xs'
+              >
+                {t(
+                  'Entered in system USD credit units, matching the campaign tier thresholds.'
+                )}
+                {showDisplayEquivalent
+                  ? ` · ${t('Display equivalent: {{amount}}', {
+                      amount: money(parsedAmount.amountUSD),
+                    })}`
+                  : null}
+              </p>
+            </div>
+
+            <div className='space-y-2'>
+              <div>
+                <Label>{t('Campaign tiers')}</Label>
+                <p className='text-muted-foreground text-xs'>
+                  {t(
+                    'Click an unreached tier to fill the exact amount needed to reach it.'
+                  )}
+                </p>
+              </div>
+              <div className='space-y-2'>
+                {data.campaign.tiers.map((tier) => {
+                  const isNewlyMatched =
+                    !tier.reached &&
+                    preview !== null &&
+                    preview.newlyMatchedTierIndices.includes(tier.tier_index)
+                  const isAutoMatchedTop =
+                    isNewlyMatched &&
+                    preview.matchedTierNumber === tier.tier_index
+                  const fillAmount = formatQuickFillAmountUSD(
+                    tier.amount_delta_usd
+                  )
+
+                  let statusBadge = (
+                    <Badge variant='secondary'>{t('Not reached')}</Badge>
+                  )
+                  if (tier.reached) {
+                    statusBadge = (
+                      <Badge variant='outline' className='gap-1'>
+                        <CheckCircle2 className='size-3' aria-hidden='true' />
+                        {t('Reached')}
+                      </Badge>
                     )
-                  })}
-                </RadioGroup>
-              )}
+                  } else if (isAutoMatchedTop) {
+                    statusBadge = <Badge>{t('Auto-matched')}</Badge>
+                  } else if (isNewlyMatched) {
+                    statusBadge = <Badge>{t('Will unlock')}</Badge>
+                  }
+
+                  return (
+                    <div
+                      key={tier.tier_index}
+                      className={cn(
+                        'flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 transition-colors',
+                        tier.reached && 'bg-muted/40 opacity-75',
+                        isNewlyMatched && 'border-primary bg-primary/5'
+                      )}
+                    >
+                      <div className='min-w-0 flex-1 space-y-1'>
+                        <div className='flex flex-wrap items-center gap-2'>
+                          <span className='text-sm font-medium'>
+                            {t('Tier {{index}}', { index: tier.tier_index })}
+                          </span>
+                          <span className='text-muted-foreground text-xs'>
+                            {t('Threshold')}: {money(tier.min_amount)}
+                          </span>
+                          {statusBadge}
+                        </div>
+                        <div className='text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-xs'>
+                          <span>
+                            {t('Single-tier bonus')}: {money(tier.bonus_amount)}
+                          </span>
+                          <span>
+                            {t('Cumulative tier bonus')}:{' '}
+                            {money(tier.cumulative_bonus_amount)}
+                          </span>
+                        </div>
+                      </div>
+                      {!tier.reached && tier.amount_delta_usd > 0 ? (
+                        <Button
+                          type='button'
+                          variant='outline'
+                          size='sm'
+                          disabled={inputsDisabled}
+                          aria-label={t('Fill amount to reach tier {{index}}', {
+                            index: tier.tier_index,
+                          })}
+                          onClick={() => setAmountInput(fillAmount)}
+                        >
+                          {t('Fill ${{amount}}', { amount: fillAmount })}
+                        </Button>
+                      ) : null}
+                    </div>
+                  )
+                })}
+              </div>
             </div>
 
             <div className='space-y-2 rounded-xl border p-3.5'>
@@ -598,45 +758,59 @@ export function TopupCampaignAdjustTierDialog(props: {
               </p>
             </div>
 
-            {selectedTier ? (
+            {preview ? (
               <div className='space-y-3 rounded-xl border p-4'>
                 <p className='text-sm font-medium'>{t('Adjustment preview')}</p>
                 <div className='grid gap-3 text-xs sm:grid-cols-2'>
                   <div>
                     <p className='text-muted-foreground'>
-                      {t('Cumulative top-up')}
+                      {t('Recorded amount')}
                     </p>
-                    <p className='mt-0.5 text-sm font-medium'>
-                      {money(data.progress.cumulative_amount)} →{' '}
-                      {money(
-                        data.progress.cumulative_amount +
-                          selectedTier.amount_delta_usd
-                      )}
-                    </p>
-                  </div>
-                  <div>
-                    <p className='text-muted-foreground'>{t('Tier')}</p>
-                    <p className='mt-0.5 text-sm font-medium'>
-                      {formatTierName(data.progress.current_tier_number, t)} →{' '}
-                      {formatTierName(selectedTier.tier_index, t)}
+                    <p className='mt-0.5 text-sm font-semibold'>
+                      +{money(preview.amountUSD)}
                     </p>
                   </div>
                   <div>
                     <p className='text-muted-foreground'>
-                      {t('Recorded tier bonus')}
+                      {t('Cumulative top-up')}
                     </p>
                     <p className='mt-0.5 text-sm font-medium'>
-                      {money(data.progress.tier_bonus_granted)} →{' '}
-                      {money(
-                        data.progress.tier_bonus_granted +
-                          selectedTier.tier_bonus_delta_usd
-                      )}
+                      {money(preview.beforeCumulativeUSD)} →{' '}
+                      {money(preview.afterCumulativeUSD)}
                     </p>
+                  </div>
+                  <div>
+                    <p className='text-muted-foreground'>
+                      {t('Auto-matched tier')}
+                    </p>
+                    <p className='mt-0.5 text-sm font-medium'>
+                      {formatTierName(preview.beforeTierNumber, t)} →{' '}
+                      {formatTierName(preview.matchedTierNumber, t)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className='text-muted-foreground'>
+                      {t('Tier bonus delta')}
+                    </p>
+                    {preview.tierBonusDeltaUSD > 0 ? (
+                      <p className='mt-0.5 text-sm font-medium'>
+                        +{money(preview.tierBonusDeltaUSD)} (
+                        {money(preview.beforeTierBonusUSD)} →{' '}
+                        {money(preview.afterTierBonusUSD)})
+                      </p>
+                    ) : (
+                      <div className='mt-0.5 space-y-0.5'>
+                        <p className='text-sm font-medium'>{money(0)}</p>
+                        <p className='text-muted-foreground text-[11px]'>
+                          {tierBonusDeltaHint(preview.alreadyTopTier, t)}
+                        </p>
+                      </div>
+                    )}
                   </div>
                   <div
                     className={cn(
-                      'rounded-lg border px-3 py-2',
-                      walletCreditAmount > 0
+                      'rounded-lg border px-3 py-2 sm:col-span-2',
+                      preview.walletCreditUSD > 0
                         ? 'border-amber-500/40 bg-amber-500/10'
                         : 'bg-muted/40'
                     )}
@@ -647,19 +821,17 @@ export function TopupCampaignAdjustTierDialog(props: {
                     <p
                       className={cn(
                         'mt-0.5 text-base font-bold',
-                        walletCreditAmount > 0
+                        preview.walletCreditUSD > 0
                           ? 'text-amber-700 dark:text-amber-300'
                           : 'text-muted-foreground'
                       )}
                     >
-                      {walletCreditAmount > 0
-                        ? `+${money(walletCreditAmount)}`
+                      {preview.walletCreditUSD > 0
+                        ? `+${money(preview.walletCreditUSD)}`
                         : money(0)}
                     </p>
                     <p className='text-muted-foreground text-[11px]'>
-                      {walletCreditAmount > 0
-                        ? t('Will be credited to user balance')
-                        : t('No wallet credit')}
+                      {walletCreditHint(preview.walletCreditUSD, grantBonus, t)}
                     </p>
                   </div>
                 </div>

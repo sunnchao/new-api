@@ -34,10 +34,14 @@ export interface AdminTopupCampaignUserSummary {
 export interface AdminTopupCampaignTierStatus {
   tier_index: number
   min_amount: number
+  min_quota?: number
   bonus_amount: number
   cumulative_bonus_amount: number
+  cumulative_bonus_quota?: number
   reached: boolean
+  amount_delta_quota?: number
   amount_delta_usd: number
+  tier_bonus_delta_quota?: number
   tier_bonus_delta_usd: number
   selectable: boolean
 }
@@ -55,6 +59,7 @@ export interface AdminTopupCampaignInfo {
   whitelisted: boolean
   adjustable: boolean
   unadjustable_reason: string
+  quota_per_unit?: number
   tiers: AdminTopupCampaignTierStatus[]
 }
 
@@ -95,7 +100,7 @@ export interface AdminTopupCampaignUserProgressData {
 export interface AdminAdjustTopupCampaignTierPayload {
   user_id: number
   campaign_key: string
-  target_tier_index: number
+  amount_usd: number
   grant_bonus: boolean
   reason?: string
 }
@@ -105,6 +110,9 @@ export interface AdminAdjustTopupCampaignTierResult {
   source_id: number
   amount_delta_quota: number
   amount_delta_usd: number
+  cumulative_amount_quota: number
+  cumulative_amount_usd: number
+  matched_tier_index: number
   tier_bonus_delta_quota: number
   tier_bonus_delta_usd: number
   wallet_credited_quota: number

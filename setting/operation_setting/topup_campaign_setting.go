@@ -28,7 +28,7 @@ const (
 	topupCampaignMaxTiers       = 20
 	topupCampaignMaxPeriods     = 20
 	topupCampaignMaxKeyLength   = 64
-	topupCampaignMaxAmountUSD   = 1_000_000
+	TopupCampaignMaxAmountUSD   = 1_000_000
 	topupCampaignMaxWhitelist   = 1000
 	topupCampaignDefaultKey     = "double11-2026"
 	TopupCampaignStatusDisable  = "disabled"
@@ -463,8 +463,8 @@ func validateTopupCampaignTiers(tiers []TopupCampaignTier) error {
 	}
 	previousMin := 0.0
 	for i, tier := range tiers {
-		if tier.MinAmount <= 0 || tier.MinAmount > topupCampaignMaxAmountUSD ||
-			tier.BonusAmount <= 0 || tier.BonusAmount > topupCampaignMaxAmountUSD {
+		if tier.MinAmount <= 0 || tier.MinAmount > TopupCampaignMaxAmountUSD ||
+			tier.BonusAmount <= 0 || tier.BonusAmount > TopupCampaignMaxAmountUSD {
 			return common.NewMessage("Tier amounts must be greater than 0", map[string]any{"index": i + 1})
 		}
 		if tier.MinAmount <= previousMin {

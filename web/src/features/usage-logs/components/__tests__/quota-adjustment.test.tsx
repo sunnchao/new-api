@@ -226,4 +226,57 @@ describe('quota adjustment log localization', () => {
     ).toBeNull()
     expect(renderAuditContent({}, i18n.t)).toBeNull()
   })
+
+  test('renders topup campaign amount adjustment audit entries with localized matched tier and reason', async () => {
+    const i18n = createInstance()
+    await i18n.init({
+      lng: 'zh',
+      fallbackLng: 'en',
+      resources: { en, zh },
+      interpolation: { escapeValue: false },
+    })
+    expect(
+      renderAuditContent(
+        {
+          op: {
+            action: 'topup_campaign.tier_adjust',
+            params: {
+              campaign_key: 'live',
+              target_username: 'alice',
+              target_user_id: 42,
+              amount_delta: '$60.00',
+              cumulative_amount: '$60.00',
+              matched_tier_index: 0,
+              tier_bonus_delta: '$0.00',
+              reason: 'direct sub',
+            },
+          },
+        },
+        i18n.t
+      )
+    ).toBe(
+      '为用户 alice（ID: 42）在活动 live 补录 $60.00（累计: $60.00，匹配档位: 尚未达到首档，标记已领奖励: $0.00） (direct sub)'
+    )
+    expect(
+      renderAuditContent(
+        {
+          op: {
+            action: 'topup_campaign.tier_adjust_grant',
+            params: {
+              campaign_key: 'live',
+              target_username: 'alice',
+              target_user_id: 42,
+              amount_delta: '$150.00',
+              cumulative_amount: '$150.00',
+              matched_tier_index: 1,
+              quota: '$10.00',
+            },
+          },
+        },
+        i18n.t
+      )
+    ).toBe(
+      '为用户 alice（ID: 42）在活动 live 补录 $150.00，并发放奖励 $10.00（累计: $150.00，匹配档位: 第 1 档）'
+    )
+  })
 })

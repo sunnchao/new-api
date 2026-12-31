@@ -638,9 +638,9 @@ const AUDIT_TEMPLATES: Record<string, string> = {
     'Administrator reset the quota of subscription plan {{plan_title}} (ID: {{plan_id}})',
   // Top-up campaign
   'topup_campaign.tier_adjust':
-    'Adjusted top-up campaign {{campaign_key}} to tier {{target_tier_index}} for user {{target_username}} (ID: {{target_user_id}}, amount delta: {{amount_delta}}, tier bonus marked: {{tier_bonus_delta}})',
+    'Recorded {{amount_delta}} in top-up campaign {{campaign_key}} for user {{target_username}} (ID: {{target_user_id}}, cumulative: {{cumulative_amount}}, matched tier: {{matched_tier}}, tier bonus marked: {{tier_bonus_delta}})',
   'topup_campaign.tier_adjust_grant':
-    'Adjusted top-up campaign {{campaign_key}} to tier {{target_tier_index}} and granted {{quota}} bonus for user {{target_username}} (ID: {{target_user_id}})',
+    'Recorded {{amount_delta}} in top-up campaign {{campaign_key}} and granted {{quota}} bonus for user {{target_username}} (ID: {{target_user_id}}, cumulative: {{cumulative_amount}}, matched tier: {{matched_tier}})',
   // Logs
   'log.clear': 'Cleared historical logs',
   'log.cleanup_start': 'Log cleanup task started.',
@@ -717,10 +717,24 @@ export function renderAuditContent(
     return `${quotaOperation.summary} · ${quotaOperation.description}`
   }
   const params = { ...op.params }
+  const isTopupCampaignAdjust =
+    op.action === 'topup_campaign.tier_adjust' ||
+    op.action === 'topup_campaign.tier_adjust_grant'
+  if (isTopupCampaignAdjust) {
+    let rawTierIndex = 0
+    if (typeof params.matched_tier_index === 'number') {
+      rawTierIndex = params.matched_tier_index
+    } else if (typeof params.target_tier_index === 'number') {
+      rawTierIndex = params.target_tier_index
+    }
+    params.matched_tier =
+      rawTierIndex > 0
+        ? t('Tier {{index}}', { index: rawTierIndex })
+        : t('No tier yet')
+  }
   const rendered = t(template, params)
   if (
-    (op.action === 'topup_campaign.tier_adjust' ||
-      op.action === 'topup_campaign.tier_adjust_grant') &&
+    isTopupCampaignAdjust &&
     typeof op.params?.reason === 'string' &&
     op.params.reason.trim()
   ) {
