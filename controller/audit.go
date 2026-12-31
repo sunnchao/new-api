@@ -89,8 +89,8 @@ var auditContentTemplates = map[string]string{
 	"sub2api.grant_revoke_self":   "User revoked own Sub2API OAuth grant ${grant_id}",
 	"sub2api.balance_migrate":     "Migrated balance ${amount_quota} quota (${amount_usd} USD) via Sub2API app ${app_name} (ID: ${app_id}, migration: ${migration_id})",
 
-	"topup_campaign.tier_adjust":       "Adjusted top-up campaign ${campaign_key} to tier ${target_tier_index} for user ${target_username} (ID: ${target_user_id}, amount delta: ${amount_delta}, tier bonus marked: ${tier_bonus_delta})",
-	"topup_campaign.tier_adjust_grant": "Adjusted top-up campaign ${campaign_key} to tier ${target_tier_index} and granted ${quota} bonus for user ${target_username} (ID: ${target_user_id})",
+	"topup_campaign.tier_adjust":       "Recorded ${amount_delta} in top-up campaign ${campaign_key} for user ${target_username} (ID: ${target_user_id}, cumulative: ${cumulative_amount}, matched tier: ${matched_tier}, tier bonus marked: ${tier_bonus_delta})",
+	"topup_campaign.tier_adjust_grant": "Recorded ${amount_delta} in top-up campaign ${campaign_key} and granted ${quota} bonus for user ${target_username} (ID: ${target_user_id}, cumulative: ${cumulative_amount}, matched tier: ${matched_tier})",
 }
 
 func recordPasskeyDomainAudit(c *gin.Context, change *model.PasskeyDomainChange, confirmed bool, err error) {

@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -502,13 +503,14 @@ func TestAdminAdjustUserTopupCampaignTierWithoutWalletGrant(t *testing.T) {
 	user := &User{Id: 3301, Username: "admin-adjust-no-grant", AffCode: "admin-adjust-no-grant", Group: "default", Quota: 1234}
 	require.NoError(t, DB.Create(user).Error)
 
-	// Switch OFF: record tier 1 progress and mark tier 1 bonus as claimed, no wallet credit and no day bonus.
+	// Between tiers ($150 > Tier 1 $100, < Tier 2 $300), switch OFF:
+	// records exact $150 amount, auto-matches Tier 1, marks $10 tier bonus claimed, no wallet credit and no day bonus.
 	res, err := adminAdjustUserTopupCampaignTierAt(AdminTopupCampaignTierAdjustInput{
-		UserId:          user.Id,
-		CampaignKey:     testTopupCampaignKey,
-		TargetTierIndex: 1,
-		GrantBonus:      false,
-		Reason:          "direct subscription grant",
+		UserId:      user.Id,
+		CampaignKey: testTopupCampaignKey,
+		AmountUSD:   150,
+		GrantBonus:  false,
+		Reason:      "direct subscription grant",
 	}, now)
 	require.NoError(t, err)
 	assert.Equal(t, TopupCampaignSourceAdmin, res.Event.Source)
@@ -516,18 +518,21 @@ func TestAdminAdjustUserTopupCampaignTierWithoutWalletGrant(t *testing.T) {
 	assert.Zero(t, res.Event.TopUpId)
 	assert.Zero(t, res.Event.DayBonusQuota)
 	assert.Zero(t, res.Event.DayBonusGranted)
-	assert.Equal(t, int64(100*common.QuotaPerUnit), res.AmountDeltaQuota)
+	assert.Equal(t, int64(150*common.QuotaPerUnit), res.Event.AmountQuota)
+	assert.Equal(t, int64(150*common.QuotaPerUnit), res.AmountDeltaQuota)
 	assert.Equal(t, int64(10*common.QuotaPerUnit), res.TierBonusDeltaQuota)
+	assert.Equal(t, 1, res.MatchedTierIndex)
+	assert.Equal(t, 0, res.AfterTierIndex)
 	assert.Zero(t, res.WalletCreditedQuota)
 	assert.Equal(t, int64(1234), campaignBonusTotal(t, user.Id))
 
-	// Subsequent real top-up staying below tier 2 grants zero tier bonus (never re-grants tier 1).
-	first := createCampaignTopUp(t, user.Id, 150)
-	firstGrant := grantTopupCampaignBonusAt(first, 150*int(common.QuotaPerUnit), now)
+	// Subsequent real top-up of $100 (cumulative $250 < $300) grants zero tier bonus (never re-grants Tier 1).
+	first := createCampaignTopUp(t, user.Id, 100)
+	firstGrant := grantTopupCampaignBonusAt(first, 100*int(common.QuotaPerUnit), now)
 	assert.Zero(t, firstGrant.TierBonusQuota)
-	assert.Equal(t, int64(150*common.QuotaPerUnit)*5/100, firstGrant.DayBonusQuota)
+	assert.Equal(t, int64(100*common.QuotaPerUnit)*5/100, firstGrant.DayBonusQuota)
 
-	// Subsequent real top-up crossing tier 2 ($250 + $50 = $300) grants only tier 2 bonus ($40).
+	// Subsequent real top-up of $50 (cumulative $300) grants ONLY Tier 2 bonus ($40).
 	second := createCampaignTopUp(t, user.Id, 50)
 	secondGrant := grantTopupCampaignBonusAt(second, 50*int(common.QuotaPerUnit), now)
 	assert.Equal(t, int64(40*common.QuotaPerUnit), secondGrant.TierBonusQuota)
@@ -541,7 +546,7 @@ func TestAdminAdjustUserTopupCampaignTierWithoutWalletGrant(t *testing.T) {
 	assert.Equal(t, int64(50*common.QuotaPerUnit), progress.TierBonusGranted)
 }
 
-func TestAdminAdjustUserTopupCampaignTierWithWalletGrantAndCeiling(t *testing.T) {
+func TestAdminAdjustUserTopupCampaignTierBelowFirstAndWithWalletGrant(t *testing.T) {
 	truncateTables(t)
 	originalQuotaPerUnit := common.QuotaPerUnit
 	common.QuotaPerUnit = 500000
@@ -554,33 +559,54 @@ func TestAdminAdjustUserTopupCampaignTierWithWalletGrantAndCeiling(t *testing.T)
 	user := &User{Id: 3302, Username: "admin-adjust-grant", AffCode: "admin-adjust-grant", Group: "default", Quota: 500}
 	require.NoError(t, DB.Create(user).Error)
 
-	// Adjust to tier 1 with wallet grant enabled.
-	res, err := adminAdjustUserTopupCampaignTierAt(AdminTopupCampaignTierAdjustInput{
-		UserId:          user.Id,
-		CampaignKey:     testTopupCampaignKey,
-		TargetTierIndex: 1,
-		GrantBonus:      true,
+	// Below Tier 1 ($60 < $100) with grant_bonus=true succeeds with zero bonus and unchanged wallet.
+	belowRes, err := adminAdjustUserTopupCampaignTierAt(AdminTopupCampaignTierAdjustInput{
+		UserId:      user.Id,
+		CampaignKey: testTopupCampaignKey,
+		AmountUSD:   60,
+		GrantBonus:  true,
 	}, now)
 	require.NoError(t, err)
-	assert.Equal(t, int64(10*common.QuotaPerUnit), res.WalletCreditedQuota)
-	assert.Equal(t, int64(500)+int64(10*common.QuotaPerUnit), campaignBonusTotal(t, user.Id))
-	assert.Zero(t, res.Event.DayBonusQuota)
-	assert.Zero(t, res.Event.DayBonusGranted)
+	assert.Equal(t, int64(60*common.QuotaPerUnit), belowRes.Event.AmountQuota)
+	assert.Zero(t, belowRes.TierBonusDeltaQuota)
+	assert.Zero(t, belowRes.WalletCreditedQuota)
+	assert.Equal(t, 0, belowRes.MatchedTierIndex)
+	assert.Equal(t, -1, belowRes.AfterTierIndex)
+	assert.Equal(t, int64(500), campaignBonusTotal(t, user.Id))
 
-	// Subsequent top-up reaching tier 2 only grants tier 2 delta ($40).
-	topUp := createCampaignTopUp(t, user.Id, 200)
-	grant := grantTopupCampaignBonusAt(topUp, 200*int(common.QuotaPerUnit), now)
-	assert.Equal(t, int64(40*common.QuotaPerUnit), grant.TierBonusQuota)
+	// Subsequent real top-up of $40 reaches $100 and naturally unlocks Tier 1 ($10).
+	topUp1 := createCampaignTopUp(t, user.Id, 40)
+	grant1 := grantTopupCampaignBonusAt(topUp1, 40*int(common.QuotaPerUnit), now)
+	assert.Equal(t, int64(10*common.QuotaPerUnit), grant1.TierBonusQuota)
+
+	// Admin adjustment of $200 with grant_bonus=true reaches Tier 2 ($300) and credits $40 to wallet.
+	grantRes, err := adminAdjustUserTopupCampaignTierAt(AdminTopupCampaignTierAdjustInput{
+		UserId:      user.Id,
+		CampaignKey: testTopupCampaignKey,
+		AmountUSD:   200,
+		GrantBonus:  true,
+	}, now)
+	require.NoError(t, err)
+	assert.Equal(t, 2, grantRes.MatchedTierIndex)
+	assert.Equal(t, int64(40*common.QuotaPerUnit), grantRes.WalletCreditedQuota)
+	assert.Zero(t, grantRes.Event.DayBonusQuota)
+	assert.Zero(t, grantRes.Event.DayBonusGranted)
+	assert.Equal(t, int64(500)+grant1.Total()+int64(40*common.QuotaPerUnit), campaignBonusTotal(t, user.Id))
+
+	// Subsequent top-up after reaching Tier 2 yields zero additional tier bonus.
+	topUp2 := createCampaignTopUp(t, user.Id, 100)
+	grant2 := grantTopupCampaignBonusAt(topUp2, 100*int(common.QuotaPerUnit), now)
+	assert.Zero(t, grant2.TierBonusQuota)
 
 	// Ceiling protection rolls back both wallet update and event creation.
 	cappedUser := &User{Id: 3303, Username: "admin-adjust-capped", AffCode: "admin-adjust-capped", Group: "default", Quota: common.MaxWalletQuota - 100}
 	require.NoError(t, DB.Create(cappedUser).Error)
 
 	_, err = adminAdjustUserTopupCampaignTierAt(AdminTopupCampaignTierAdjustInput{
-		UserId:          cappedUser.Id,
-		CampaignKey:     testTopupCampaignKey,
-		TargetTierIndex: 1,
-		GrantBonus:      true,
+		UserId:      cappedUser.Id,
+		CampaignKey: testTopupCampaignKey,
+		AmountUSD:   100,
+		GrantBonus:  true,
 	}, now)
 	require.ErrorIs(t, err, ErrWalletQuotaLimitExceeded)
 	assert.Equal(t, int64(common.MaxWalletQuota-100), campaignBonusTotal(t, cappedUser.Id))
@@ -590,7 +616,7 @@ func TestAdminAdjustUserTopupCampaignTierWithWalletGrantAndCeiling(t *testing.T)
 	assert.Zero(t, eventCount)
 }
 
-func TestAdminAdjustUserTopupCampaignTierPartialAndTopTierDeltas(t *testing.T) {
+func TestAdminAdjustUserTopupCampaignTierMultiJumpTopTierAndPrecision(t *testing.T) {
 	truncateTables(t)
 	originalQuotaPerUnit := common.QuotaPerUnit
 	common.QuotaPerUnit = 500000
@@ -601,50 +627,111 @@ func TestAdminAdjustUserTopupCampaignTierPartialAndTopTierDeltas(t *testing.T) {
 		`[{"min_amount":100,"bonus_amount":10},{"min_amount":300,"bonus_amount":40},{"min_amount":500,"bonus_amount":80}]`,
 		0, true)
 
-	// User has partial top-up ($60) -> adjust to tier 1 ($100): delta = $40 amount, $10 tier bonus.
-	partialUser := &User{Id: 3304, Username: "admin-partial", AffCode: "admin-partial", Group: "default"}
-	require.NoError(t, DB.Create(partialUser).Error)
-	grantTopupCampaignBonusAt(createCampaignTopUp(t, partialUser.Id, 60), 60*int(common.QuotaPerUnit), now)
-
-	res1, err := adminAdjustUserTopupCampaignTierAt(AdminTopupCampaignTierAdjustInput{
-		UserId:          partialUser.Id,
-		CampaignKey:     testTopupCampaignKey,
-		TargetTierIndex: 1,
-		GrantBonus:      false,
+	// Single $350 adjustment jumps across Tier 1 and Tier 2.
+	jumpUser := &User{Id: 3304, Username: "admin-jump", AffCode: "admin-jump", Group: "default"}
+	require.NoError(t, DB.Create(jumpUser).Error)
+	jumpRes, err := adminAdjustUserTopupCampaignTierAt(AdminTopupCampaignTierAdjustInput{
+		UserId:      jumpUser.Id,
+		CampaignKey: testTopupCampaignKey,
+		AmountUSD:   350,
+		GrantBonus:  true,
 	}, now)
 	require.NoError(t, err)
-	assert.Equal(t, int64(40*common.QuotaPerUnit), res1.AmountDeltaQuota)
-	assert.Equal(t, int64(10*common.QuotaPerUnit), res1.TierBonusDeltaQuota)
+	assert.Equal(t, int64(350*common.QuotaPerUnit), jumpRes.Event.AmountQuota)
+	assert.Equal(t, 2, jumpRes.MatchedTierIndex)
+	assert.Equal(t, int64(50*common.QuotaPerUnit), jumpRes.TierBonusDeltaQuota)
+	assert.Equal(t, int64(50*common.QuotaPerUnit), campaignBonusTotal(t, jumpUser.Id))
 
-	// User naturally reached tier 1 ($120) -> adjust to tier 2 ($300): delta = $180 amount, $40 tier bonus.
-	tier1User := &User{Id: 3305, Username: "admin-tier1", AffCode: "admin-tier1", Group: "default"}
-	require.NoError(t, DB.Create(tier1User).Error)
-	grantTopupCampaignBonusAt(createCampaignTopUp(t, tier1User.Id, 120), 120*int(common.QuotaPerUnit), now)
-
-	res2, err := adminAdjustUserTopupCampaignTierAt(AdminTopupCampaignTierAdjustInput{
-		UserId:          tier1User.Id,
-		CampaignKey:     testTopupCampaignKey,
-		TargetTierIndex: 2,
-		GrantBonus:      true,
+	// Adjust $200 to reach Tier 3 ($550), then another $100 past highest tier: both succeed and record exact amount.
+	topRes, err := adminAdjustUserTopupCampaignTierAt(AdminTopupCampaignTierAdjustInput{
+		UserId:      jumpUser.Id,
+		CampaignKey: testTopupCampaignKey,
+		AmountUSD:   200,
+		GrantBonus:  false,
 	}, now)
 	require.NoError(t, err)
-	assert.Equal(t, int64(180*common.QuotaPerUnit), res2.AmountDeltaQuota)
-	assert.Equal(t, int64(40*common.QuotaPerUnit), res2.TierBonusDeltaQuota)
-	assert.Equal(t, int64(50*common.QuotaPerUnit), campaignBonusTotal(t, tier1User.Id))
+	assert.Equal(t, 3, topRes.MatchedTierIndex)
+	assert.Equal(t, int64(80*common.QuotaPerUnit), topRes.TierBonusDeltaQuota)
 
-	// Adjust directly to highest tier -> subsequent top-up yields zero tier bonus.
-	res3, err := adminAdjustUserTopupCampaignTierAt(AdminTopupCampaignTierAdjustInput{
-		UserId:          tier1User.Id,
-		CampaignKey:     testTopupCampaignKey,
-		TargetTierIndex: 3,
-		GrantBonus:      false,
+	extraRes, err := adminAdjustUserTopupCampaignTierAt(AdminTopupCampaignTierAdjustInput{
+		UserId:      jumpUser.Id,
+		CampaignKey: testTopupCampaignKey,
+		AmountUSD:   100,
+		GrantBonus:  true,
 	}, now)
 	require.NoError(t, err)
-	assert.Equal(t, int64(200*common.QuotaPerUnit), res3.AmountDeltaQuota)
-	assert.Equal(t, int64(80*common.QuotaPerUnit), res3.TierBonusDeltaQuota)
+	assert.Equal(t, int64(100*common.QuotaPerUnit), extraRes.Event.AmountQuota)
+	assert.Equal(t, int64(650*common.QuotaPerUnit), extraRes.After.AmountQuota)
+	assert.Equal(t, 3, extraRes.MatchedTierIndex)
+	assert.Zero(t, extraRes.TierBonusDeltaQuota)
+	assert.Zero(t, extraRes.WalletCreditedQuota)
 
-	afterTop := grantTopupCampaignBonusAt(createCampaignTopUp(t, tier1User.Id, 1000), 1000*int(common.QuotaPerUnit), now)
-	assert.Zero(t, afterTop.TierBonusQuota)
+	// Large amount above int32 quota ($5000 * 500000 = 2.5e9 > math.MaxInt32) is never clamped.
+	largeUser := &User{Id: 3305, Username: "admin-large", AffCode: "admin-large", Group: "default"}
+	require.NoError(t, DB.Create(largeUser).Error)
+	largeRes, err := adminAdjustUserTopupCampaignTierAt(AdminTopupCampaignTierAdjustInput{
+		UserId:      largeUser.Id,
+		CampaignKey: testTopupCampaignKey,
+		AmountUSD:   5000,
+		GrantBonus:  false,
+	}, now)
+	require.NoError(t, err)
+	assert.Equal(t, int64(5000)*int64(common.QuotaPerUnit), largeRes.Event.AmountQuota)
+	assert.Greater(t, largeRes.Event.AmountQuota, int64(math.MaxInt32))
+	assert.Equal(t, 3, largeRes.MatchedTierIndex)
+
+	// Decimal precision: 99.99 + 0.01 hits exactly $100 tier; 150.25 stores exact quota.
+	decUser := &User{Id: 3309, Username: "admin-dec", AffCode: "admin-dec", Group: "default"}
+	require.NoError(t, DB.Create(decUser).Error)
+	d1, err := adminAdjustUserTopupCampaignTierAt(AdminTopupCampaignTierAdjustInput{
+		UserId:      decUser.Id,
+		CampaignKey: testTopupCampaignKey,
+		AmountUSD:   99.99,
+	}, now)
+	require.NoError(t, err)
+	assert.Equal(t, int64(49995000), d1.Event.AmountQuota)
+	assert.Equal(t, 0, d1.MatchedTierIndex)
+
+	d2, err := adminAdjustUserTopupCampaignTierAt(AdminTopupCampaignTierAdjustInput{
+		UserId:      decUser.Id,
+		CampaignKey: testTopupCampaignKey,
+		AmountUSD:   0.01,
+		GrantBonus:  true,
+	}, now)
+	require.NoError(t, err)
+	assert.Equal(t, int64(5000), d2.Event.AmountQuota)
+	assert.Equal(t, int64(50000000), d2.After.AmountQuota)
+	assert.Equal(t, 1, d2.MatchedTierIndex)
+	assert.Equal(t, int64(10*common.QuotaPerUnit), d2.WalletCreditedQuota)
+
+	d3, err := adminAdjustUserTopupCampaignTierAt(AdminTopupCampaignTierAdjustInput{
+		UserId:      decUser.Id,
+		CampaignKey: testTopupCampaignKey,
+		AmountUSD:   150.25,
+	}, now)
+	require.NoError(t, err)
+	assert.Equal(t, int64(75125000), d3.Event.AmountQuota)
+
+	// IEEE-754 classic case: 0.1 + 0.2 matches a $0.3 tier exactly.
+	setTestTopupCampaign(t, now, `[{"min_amount":0.3,"bonus_amount":0.1}]`, 0, true)
+	ieeeUser := &User{Id: 3310, Username: "admin-ieee", AffCode: "admin-ieee", Group: "default"}
+	require.NoError(t, DB.Create(ieeeUser).Error)
+	_, err = adminAdjustUserTopupCampaignTierAt(AdminTopupCampaignTierAdjustInput{
+		UserId:      ieeeUser.Id,
+		CampaignKey: testTopupCampaignKey,
+		AmountUSD:   0.1,
+	}, now)
+	require.NoError(t, err)
+	ieee2, err := adminAdjustUserTopupCampaignTierAt(AdminTopupCampaignTierAdjustInput{
+		UserId:      ieeeUser.Id,
+		CampaignKey: testTopupCampaignKey,
+		AmountUSD:   0.2,
+		GrantBonus:  true,
+	}, now)
+	require.NoError(t, err)
+	assert.Equal(t, int64(150000), ieee2.After.AmountQuota)
+	assert.Equal(t, 1, ieee2.MatchedTierIndex)
+	assert.Equal(t, int64(50000), ieee2.WalletCreditedQuota)
 }
 
 func TestAdminAdjustUserTopupCampaignTierSourceIDsAndRetry(t *testing.T) {
@@ -661,14 +748,14 @@ func TestAdminAdjustUserTopupCampaignTierSourceIDsAndRetry(t *testing.T) {
 	// Sequential adjustments on the same user yield monotonic source_ids: 1, 2, 3.
 	seqUser := &User{Id: 3306, Username: "admin-seq", AffCode: "admin-seq", Group: "default"}
 	require.NoError(t, DB.Create(seqUser).Error)
-	for tier := 1; tier <= 3; tier++ {
+	for i := range 3 {
 		res, err := adminAdjustUserTopupCampaignTierAt(AdminTopupCampaignTierAdjustInput{
-			UserId:          seqUser.Id,
-			CampaignKey:     testTopupCampaignKey,
-			TargetTierIndex: tier,
+			UserId:      seqUser.Id,
+			CampaignKey: testTopupCampaignKey,
+			AmountUSD:   100,
 		}, now)
 		require.NoError(t, err)
-		assert.Equal(t, int64(tier), res.Event.SourceId)
+		assert.Equal(t, int64(i+1), res.Event.SourceId)
 	}
 
 	// Forced duplicate source_id on the first attempt triggers clean retry and succeeds.
@@ -685,9 +772,9 @@ func TestAdminAdjustUserTopupCampaignTierSourceIDsAndRetry(t *testing.T) {
 	t.Cleanup(func() { adminTopupCampaignSourceIDHook = nil })
 
 	retryRes, err := adminAdjustUserTopupCampaignTierAt(AdminTopupCampaignTierAdjustInput{
-		UserId:          retryUser.Id,
-		CampaignKey:     testTopupCampaignKey,
-		TargetTierIndex: 1,
+		UserId:      retryUser.Id,
+		CampaignKey: testTopupCampaignKey,
+		AmountUSD:   100,
 	}, now)
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, attempts, 2)
@@ -708,9 +795,9 @@ func TestAdminAdjustUserTopupCampaignTierSourceIDsAndRetry(t *testing.T) {
 	for i := range workers {
 		wg.Go(func() {
 			res, err := adminAdjustUserTopupCampaignTierAt(AdminTopupCampaignTierAdjustInput{
-				UserId:          userIDs[i],
-				CampaignKey:     testTopupCampaignKey,
-				TargetTierIndex: 1,
+				UserId:      userIDs[i],
+				CampaignKey: testTopupCampaignKey,
+				AmountUSD:   100,
 			}, now)
 			errs[i] = err
 			if res != nil {
@@ -784,28 +871,25 @@ func TestAdminTopupCampaignValidationAndBoundaries(t *testing.T) {
 	require.NoError(t, DB.Create(deleted).Error)
 	require.NoError(t, DB.Delete(deleted).Error)
 
-	// Reach tier 1 once so we can verify already-reached rejection.
-	_, err := adminAdjustUserTopupCampaignTierAt(AdminTopupCampaignTierAdjustInput{
-		UserId: whitelisted.Id, CampaignKey: "live", TargetTierIndex: 1,
-	}, now)
-	require.NoError(t, err)
-
 	tests := []struct {
 		name    string
 		input   AdminTopupCampaignTierAdjustInput
 		wantErr error
 	}{
-		{name: "already reached tier", input: AdminTopupCampaignTierAdjustInput{UserId: whitelisted.Id, CampaignKey: "live", TargetTierIndex: 1}, wantErr: ErrTopupCampaignTierAlreadyReached},
-		{name: "unknown campaign", input: AdminTopupCampaignTierAdjustInput{UserId: whitelisted.Id, CampaignKey: "missing", TargetTierIndex: 1}, wantErr: ErrTopupCampaignPeriodNotFound},
-		{name: "upcoming period", input: AdminTopupCampaignTierAdjustInput{UserId: whitelisted.Id, CampaignKey: "upcoming", TargetTierIndex: 1}, wantErr: ErrTopupCampaignPeriodNotStarted},
-		{name: "ended period", input: AdminTopupCampaignTierAdjustInput{UserId: whitelisted.Id, CampaignKey: "ended", TargetTierIndex: 1}, wantErr: ErrTopupCampaignPeriodEnded},
-		{name: "not whitelisted", input: AdminTopupCampaignTierAdjustInput{UserId: blocked.Id, CampaignKey: "live", TargetTierIndex: 1}, wantErr: ErrTopupCampaignUserNotWhitelisted},
-		{name: "invalid tier zero", input: AdminTopupCampaignTierAdjustInput{UserId: whitelisted.Id, CampaignKey: "live", TargetTierIndex: 0}, wantErr: ErrTopupCampaignInvalidTier},
-		{name: "invalid tier negative", input: AdminTopupCampaignTierAdjustInput{UserId: whitelisted.Id, CampaignKey: "live", TargetTierIndex: -1}, wantErr: ErrTopupCampaignInvalidTier},
-		{name: "invalid tier overflow", input: AdminTopupCampaignTierAdjustInput{UserId: whitelisted.Id, CampaignKey: "live", TargetTierIndex: 5}, wantErr: ErrTopupCampaignInvalidTier},
-		{name: "non-existent user", input: AdminTopupCampaignTierAdjustInput{UserId: 999999, CampaignKey: "live", TargetTierIndex: 1}, wantErr: ErrTopupCampaignUserNotFound},
-		{name: "soft-deleted user", input: AdminTopupCampaignTierAdjustInput{UserId: deleted.Id, CampaignKey: "live", TargetTierIndex: 1}, wantErr: ErrTopupCampaignUserNotFound},
-		{name: "reason too long", input: AdminTopupCampaignTierAdjustInput{UserId: whitelisted.Id, CampaignKey: "live", TargetTierIndex: 2, Reason: strings.Repeat("a", 201)}, wantErr: ErrTopupCampaignReasonTooLong},
+		{name: "unknown campaign", input: AdminTopupCampaignTierAdjustInput{UserId: whitelisted.Id, CampaignKey: "missing", AmountUSD: 100}, wantErr: ErrTopupCampaignPeriodNotFound},
+		{name: "upcoming period", input: AdminTopupCampaignTierAdjustInput{UserId: whitelisted.Id, CampaignKey: "upcoming", AmountUSD: 100}, wantErr: ErrTopupCampaignPeriodNotStarted},
+		{name: "ended period", input: AdminTopupCampaignTierAdjustInput{UserId: whitelisted.Id, CampaignKey: "ended", AmountUSD: 100}, wantErr: ErrTopupCampaignPeriodEnded},
+		{name: "not whitelisted", input: AdminTopupCampaignTierAdjustInput{UserId: blocked.Id, CampaignKey: "live", AmountUSD: 100}, wantErr: ErrTopupCampaignUserNotWhitelisted},
+		{name: "amount zero", input: AdminTopupCampaignTierAdjustInput{UserId: whitelisted.Id, CampaignKey: "live", AmountUSD: 0}, wantErr: ErrTopupCampaignInvalidAmount},
+		{name: "amount negative", input: AdminTopupCampaignTierAdjustInput{UserId: whitelisted.Id, CampaignKey: "live", AmountUSD: -10}, wantErr: ErrTopupCampaignInvalidAmount},
+		{name: "amount exceeds max", input: AdminTopupCampaignTierAdjustInput{UserId: whitelisted.Id, CampaignKey: "live", AmountUSD: 1_000_000.01}, wantErr: ErrTopupCampaignInvalidAmount},
+		{name: "amount NaN", input: AdminTopupCampaignTierAdjustInput{UserId: whitelisted.Id, CampaignKey: "live", AmountUSD: math.NaN()}, wantErr: ErrTopupCampaignInvalidAmount},
+		{name: "amount +Inf", input: AdminTopupCampaignTierAdjustInput{UserId: whitelisted.Id, CampaignKey: "live", AmountUSD: math.Inf(1)}, wantErr: ErrTopupCampaignInvalidAmount},
+		{name: "amount -Inf", input: AdminTopupCampaignTierAdjustInput{UserId: whitelisted.Id, CampaignKey: "live", AmountUSD: math.Inf(-1)}, wantErr: ErrTopupCampaignInvalidAmount},
+		{name: "amount below min quota", input: AdminTopupCampaignTierAdjustInput{UserId: whitelisted.Id, CampaignKey: "live", AmountUSD: 0.0000001}, wantErr: ErrTopupCampaignInvalidAmount},
+		{name: "non-existent user", input: AdminTopupCampaignTierAdjustInput{UserId: 999999, CampaignKey: "live", AmountUSD: 100}, wantErr: ErrTopupCampaignUserNotFound},
+		{name: "soft-deleted user", input: AdminTopupCampaignTierAdjustInput{UserId: deleted.Id, CampaignKey: "live", AmountUSD: 100}, wantErr: ErrTopupCampaignUserNotFound},
+		{name: "reason too long", input: AdminTopupCampaignTierAdjustInput{UserId: whitelisted.Id, CampaignKey: "live", AmountUSD: 100, Reason: strings.Repeat("a", 201)}, wantErr: ErrTopupCampaignReasonTooLong},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -818,8 +902,8 @@ func TestAdminTopupCampaignValidationAndBoundaries(t *testing.T) {
 	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
 		"topup_campaign_setting.enabled": "false",
 	}))
-	_, err = adminAdjustUserTopupCampaignTierAt(AdminTopupCampaignTierAdjustInput{
-		UserId: whitelisted.Id, CampaignKey: "live", TargetTierIndex: 2,
+	_, err := adminAdjustUserTopupCampaignTierAt(AdminTopupCampaignTierAdjustInput{
+		UserId: whitelisted.Id, CampaignKey: "live", AmountUSD: 100,
 	}, now)
 	require.ErrorIs(t, err, ErrTopupCampaignDisabled)
 }

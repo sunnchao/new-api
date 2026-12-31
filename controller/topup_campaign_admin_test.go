@@ -157,7 +157,7 @@ func (f topupCampaignAdminTestFixture) do(method, target, body, bearer string) *
 func TestAdminTopupCampaignAuthEnforcement(t *testing.T) {
 	f := setupTopupCampaignAdminControllerTest(t)
 	progressPath := fmt.Sprintf("/api/topup/campaign/admin/user-progress?user_id=%d&campaign_key=%s", f.targetUser.Id, f.campaignKey)
-	adjustBody := fmt.Sprintf(`{"user_id":%d,"campaign_key":%q,"target_tier_index":1,"grant_bonus":false}`, f.targetUser.Id, f.campaignKey)
+	adjustBody := fmt.Sprintf(`{"user_id":%d,"campaign_key":%q,"amount_usd":150,"grant_bonus":false}`, f.targetUser.Id, f.campaignKey)
 
 	tests := []struct {
 		name       string
@@ -194,9 +194,56 @@ func TestAdminTopupCampaignProgressAndAdjustFlow(t *testing.T) {
 	require.NoError(t, common.Unmarshal(badRec.Body.Bytes(), &badResp))
 	assert.False(t, badResp.Success)
 
-	// Adjust to tier 1 with grant_bonus: false -> audit log only, no wallet credit, no LogTypeTopup row.
+	// Invalid amount payloads return success:false.
+	for _, rawAmount := range []string{"0", "-5", "1000001", "0.0000001", `"abc"`} {
+		invalidBody := fmt.Sprintf(
+			`{"user_id":%d,"campaign_key":%q,"amount_usd":%s,"grant_bonus":false}`,
+			f.targetUser.Id, f.campaignKey, rawAmount,
+		)
+		rec := f.do(http.MethodPost, "/api/topup/campaign/admin/adjust-tier", invalidBody, f.rootToken)
+		require.Equal(t, http.StatusOK, rec.Code)
+		var resp struct {
+			Success bool `json:"success"`
+		}
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &resp))
+		assert.False(t, resp.Success, "expected failure for amount_usd=%s", rawAmount)
+	}
+
+	// Below Tier 1 ($60) with grant_bonus: true succeeds with matched_tier_index=0, zero bonus, no LogTypeTopup row.
+	adjustBelowBody := fmt.Sprintf(
+		`{"user_id":%d,"campaign_key":%q,"amount_usd":60,"grant_bonus":true,"reason":"partial direct sub"}`,
+		f.targetUser.Id, f.campaignKey,
+	)
+	rec0 := f.do(http.MethodPost, "/api/topup/campaign/admin/adjust-tier", adjustBelowBody, f.rootToken)
+	require.Equal(t, http.StatusOK, rec0.Code)
+	var resp0 struct {
+		Success bool `json:"success"`
+		Data    struct {
+			EventID             int64   `json:"event_id"`
+			AmountDeltaUSD      float64 `json:"amount_delta_usd"`
+			CumulativeAmountUSD float64 `json:"cumulative_amount_usd"`
+			MatchedTierIndex    int     `json:"matched_tier_index"`
+			TierBonusDeltaUSD   float64 `json:"tier_bonus_delta_usd"`
+			WalletCreditedUSD   float64 `json:"wallet_credited_usd"`
+			GrantBonus          bool    `json:"grant_bonus"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(rec0.Body.Bytes(), &resp0))
+	assert.True(t, resp0.Success)
+	assert.Positive(t, resp0.Data.EventID)
+	assert.Equal(t, 60.0, resp0.Data.AmountDeltaUSD)
+	assert.Equal(t, 60.0, resp0.Data.CumulativeAmountUSD)
+	assert.Equal(t, 0, resp0.Data.MatchedTierIndex)
+	assert.Zero(t, resp0.Data.TierBonusDeltaUSD)
+	assert.Zero(t, resp0.Data.WalletCreditedUSD)
+
+	var topupLogs int64
+	require.NoError(t, model.LOG_DB.Model(&model.Log{}).Where("user_id = ? AND type = ?", f.targetUser.Id, model.LogTypeTopup).Count(&topupLogs).Error)
+	assert.Zero(t, topupLogs)
+
+	// Crossing Tier 1 ($90 -> cumulative $150) with grant_bonus: false -> audit log only, no wallet credit.
 	adjustNoGrantBody := fmt.Sprintf(
-		`{"user_id":%d,"campaign_key":%q,"target_tier_index":1,"grant_bonus":false,"reason":"direct sub tier 1"}`,
+		`{"user_id":%d,"campaign_key":%q,"amount_usd":90,"grant_bonus":false,"reason":"direct sub tier 1"}`,
 		f.targetUser.Id, f.campaignKey,
 	)
 	rec1 := f.do(http.MethodPost, "/api/topup/campaign/admin/adjust-tier", adjustNoGrantBody, f.rootToken)
@@ -204,17 +251,19 @@ func TestAdminTopupCampaignProgressAndAdjustFlow(t *testing.T) {
 	var resp1 struct {
 		Success bool `json:"success"`
 		Data    struct {
-			EventID           int64   `json:"event_id"`
-			AmountDeltaUSD    float64 `json:"amount_delta_usd"`
-			TierBonusDeltaUSD float64 `json:"tier_bonus_delta_usd"`
-			WalletCreditedUSD float64 `json:"wallet_credited_usd"`
-			GrantBonus        bool    `json:"grant_bonus"`
+			AmountDeltaUSD      float64 `json:"amount_delta_usd"`
+			CumulativeAmountUSD float64 `json:"cumulative_amount_usd"`
+			MatchedTierIndex    int     `json:"matched_tier_index"`
+			TierBonusDeltaUSD   float64 `json:"tier_bonus_delta_usd"`
+			WalletCreditedUSD   float64 `json:"wallet_credited_usd"`
+			GrantBonus          bool    `json:"grant_bonus"`
 		} `json:"data"`
 	}
 	require.NoError(t, common.Unmarshal(rec1.Body.Bytes(), &resp1))
 	assert.True(t, resp1.Success)
-	assert.Positive(t, resp1.Data.EventID)
-	assert.Equal(t, 100.0, resp1.Data.AmountDeltaUSD)
+	assert.Equal(t, 90.0, resp1.Data.AmountDeltaUSD)
+	assert.Equal(t, 150.0, resp1.Data.CumulativeAmountUSD)
+	assert.Equal(t, 1, resp1.Data.MatchedTierIndex)
 	assert.Equal(t, 10.0, resp1.Data.TierBonusDeltaUSD)
 	assert.Zero(t, resp1.Data.WalletCreditedUSD)
 	assert.False(t, resp1.Data.GrantBonus)
@@ -223,18 +272,31 @@ func TestAdminTopupCampaignProgressAndAdjustFlow(t *testing.T) {
 	require.NoError(t, model.DB.First(&updatedUser, f.targetUser.Id).Error)
 	assert.Zero(t, updatedUser.Quota)
 
-	var topupLogs int64
 	require.NoError(t, model.LOG_DB.Model(&model.Log{}).Where("user_id = ? AND type = ?", f.targetUser.Id, model.LogTypeTopup).Count(&topupLogs).Error)
 	assert.Zero(t, topupLogs)
 
-	var auditLogs []model.AuditLog
-	require.NoError(t, model.LOG_DB.Where("action = ?", "topup_campaign.tier_adjust").Find(&auditLogs).Error)
-	require.Len(t, auditLogs, 1)
-	assert.Contains(t, auditLogs[0].Content, "direct sub tier 1")
+	var failedAuditLogs int64
+	require.NoError(t, model.LOG_DB.Model(&model.AuditLog{}).Where("action = ? AND success = ?", "topup_campaign.tier_adjust", false).Count(&failedAuditLogs).Error)
+	assert.Equal(t, int64(5), failedAuditLogs)
 
-	// Adjust to tier 2 with grant_bonus: true -> credits wallet, writes audit log AND LogTypeTopup row.
+	var auditLogs []model.AuditLog
+	require.NoError(t, model.LOG_DB.Where("action = ? AND success = ?", "topup_campaign.tier_adjust", true).Order("id ASC").Find(&auditLogs).Error)
+	require.Len(t, auditLogs, 2)
+	assert.Contains(t, auditLogs[0].Content, "partial direct sub")
+	auditOther0, err := common.Marshal(auditLogs[0].Other)
+	require.NoError(t, err)
+	assert.Contains(t, string(auditOther0), `"amount_delta_usd":60`)
+	assert.Contains(t, string(auditOther0), `"matched_tier_index":0`)
+	assert.Contains(t, auditLogs[1].Content, "direct sub tier 1")
+	auditOther1, err := common.Marshal(auditLogs[1].Other)
+	require.NoError(t, err)
+	assert.Contains(t, string(auditOther1), `"amount_delta_usd":90`)
+	assert.Contains(t, string(auditOther1), `"cumulative_amount_usd":150`)
+	assert.Contains(t, string(auditOther1), `"matched_tier_index":1`)
+
+	// Crossing Tier 2 ($200 -> cumulative $350) with grant_bonus: true -> credits wallet, writes audit log AND LogTypeTopup row.
 	adjustGrantBody := fmt.Sprintf(
-		`{"user_id":%d,"campaign_key":%q,"target_tier_index":2,"grant_bonus":true,"reason":"upgrade bonus"}`,
+		`{"user_id":%d,"campaign_key":%q,"amount_usd":200,"grant_bonus":true,"reason":"upgrade bonus"}`,
 		f.targetUser.Id, f.campaignKey,
 	)
 	rec2 := f.do(http.MethodPost, "/api/topup/campaign/admin/adjust-tier", adjustGrantBody, f.rootToken)
@@ -242,15 +304,19 @@ func TestAdminTopupCampaignProgressAndAdjustFlow(t *testing.T) {
 	var resp2 struct {
 		Success bool `json:"success"`
 		Data    struct {
-			AmountDeltaUSD    float64 `json:"amount_delta_usd"`
-			TierBonusDeltaUSD float64 `json:"tier_bonus_delta_usd"`
-			WalletCreditedUSD float64 `json:"wallet_credited_usd"`
-			GrantBonus        bool    `json:"grant_bonus"`
+			AmountDeltaUSD      float64 `json:"amount_delta_usd"`
+			CumulativeAmountUSD float64 `json:"cumulative_amount_usd"`
+			MatchedTierIndex    int     `json:"matched_tier_index"`
+			TierBonusDeltaUSD   float64 `json:"tier_bonus_delta_usd"`
+			WalletCreditedUSD   float64 `json:"wallet_credited_usd"`
+			GrantBonus          bool    `json:"grant_bonus"`
 		} `json:"data"`
 	}
 	require.NoError(t, common.Unmarshal(rec2.Body.Bytes(), &resp2))
 	assert.True(t, resp2.Success)
 	assert.Equal(t, 200.0, resp2.Data.AmountDeltaUSD)
+	assert.Equal(t, 350.0, resp2.Data.CumulativeAmountUSD)
+	assert.Equal(t, 2, resp2.Data.MatchedTierIndex)
 	assert.Equal(t, 40.0, resp2.Data.TierBonusDeltaUSD)
 	assert.Equal(t, 40.0, resp2.Data.WalletCreditedUSD)
 	assert.True(t, resp2.Data.GrantBonus)
@@ -263,12 +329,15 @@ func TestAdminTopupCampaignProgressAndAdjustFlow(t *testing.T) {
 	require.Len(t, userTopupLogs, 1)
 	assert.Contains(t, userTopupLogs[0].Other, "admin_info")
 	assert.Contains(t, userTopupLogs[0].Other, "topup_campaign.tier_adjust_grant")
+	assert.Contains(t, userTopupLogs[0].Other, `"amount_delta_usd":200`)
+	assert.Contains(t, userTopupLogs[0].Other, `"cumulative_amount_usd":350`)
+	assert.Contains(t, userTopupLogs[0].Other, `"matched_tier_index":2`)
 
 	var grantAuditLogs []model.AuditLog
 	require.NoError(t, model.LOG_DB.Where("action = ?", "topup_campaign.tier_adjust_grant").Find(&grantAuditLogs).Error)
 	require.Len(t, grantAuditLogs, 1)
 
-	// Admin progress endpoint reflects both events and reached top tier.
+	// Admin progress endpoint reflects exact events, quota metadata, and reached top tier.
 	progressPath := fmt.Sprintf("/api/topup/campaign/admin/user-progress?user_id=%d&campaign_key=%s", f.targetUser.Id, f.campaignKey)
 	progRec := f.do(http.MethodGet, progressPath, "", f.rootToken)
 	require.Equal(t, http.StatusOK, progRec.Code)
@@ -276,11 +345,14 @@ func TestAdminTopupCampaignProgressAndAdjustFlow(t *testing.T) {
 		Success bool `json:"success"`
 		Data    struct {
 			Campaign struct {
-				Adjustable bool `json:"adjustable"`
-				Tiers      []struct {
-					TierIndex  int  `json:"tier_index"`
-					Reached    bool `json:"reached"`
-					Selectable bool `json:"selectable"`
+				Adjustable   bool    `json:"adjustable"`
+				QuotaPerUnit float64 `json:"quota_per_unit"`
+				Tiers        []struct {
+					TierIndex            int   `json:"tier_index"`
+					MinQuota             int64 `json:"min_quota"`
+					CumulativeBonusQuota int64 `json:"cumulative_bonus_quota"`
+					Reached              bool  `json:"reached"`
+					Selectable           bool  `json:"selectable"`
 				} `json:"tiers"`
 			} `json:"campaign"`
 			Progress struct {
@@ -290,25 +362,32 @@ func TestAdminTopupCampaignProgressAndAdjustFlow(t *testing.T) {
 				TopReached       bool    `json:"top_reached"`
 			} `json:"progress"`
 			Events []struct {
-				Source   string `json:"source"`
-				SourceId int64  `json:"source_id"`
+				Source    string  `json:"source"`
+				SourceId  int64   `json:"source_id"`
+				AmountUSD float64 `json:"amount_usd"`
 			} `json:"events"`
 		} `json:"data"`
 	}
 	require.NoError(t, common.Unmarshal(progRec.Body.Bytes(), &progResp))
 	assert.True(t, progResp.Success)
 	assert.True(t, progResp.Data.Campaign.Adjustable)
+	assert.Equal(t, 500000.0, progResp.Data.Campaign.QuotaPerUnit)
 	require.Len(t, progResp.Data.Campaign.Tiers, 2)
+	assert.Equal(t, int64(100*500000), progResp.Data.Campaign.Tiers[0].MinQuota)
+	assert.Equal(t, int64(10*500000), progResp.Data.Campaign.Tiers[0].CumulativeBonusQuota)
 	assert.True(t, progResp.Data.Campaign.Tiers[0].Reached)
 	assert.False(t, progResp.Data.Campaign.Tiers[0].Selectable)
 	assert.True(t, progResp.Data.Campaign.Tiers[1].Reached)
 	assert.False(t, progResp.Data.Campaign.Tiers[1].Selectable)
-	assert.Equal(t, 300.0, progResp.Data.Progress.CumulativeAmount)
+	assert.Equal(t, 350.0, progResp.Data.Progress.CumulativeAmount)
 	assert.Equal(t, 50.0, progResp.Data.Progress.TierBonusGranted)
 	assert.Equal(t, 1, progResp.Data.Progress.CurrentTierIndex)
 	assert.True(t, progResp.Data.Progress.TopReached)
-	require.Len(t, progResp.Data.Events, 2)
+	require.Len(t, progResp.Data.Events, 3)
 	assert.Equal(t, model.TopupCampaignSourceAdmin, progResp.Data.Events[0].Source)
+	assert.Equal(t, 200.0, progResp.Data.Events[0].AmountUSD)
+	assert.Equal(t, 90.0, progResp.Data.Events[1].AmountUSD)
+	assert.Equal(t, 60.0, progResp.Data.Events[2].AmountUSD)
 
 	// User-facing endpoint stays fully consistent with admin adjustments.
 	selfRec := f.do(http.MethodGet, "/api/topup/campaign", "", f.commonToken)
@@ -326,7 +405,7 @@ func TestAdminTopupCampaignProgressAndAdjustFlow(t *testing.T) {
 	}
 	require.NoError(t, common.Unmarshal(selfRec.Body.Bytes(), &selfResp))
 	assert.True(t, selfResp.Success)
-	assert.Equal(t, 300.0, selfResp.Data.Self.CumulativeAmount)
+	assert.Equal(t, 350.0, selfResp.Data.Self.CumulativeAmount)
 	assert.Equal(t, 50.0, selfResp.Data.Self.TierBonusGranted)
 	assert.Equal(t, 1, selfResp.Data.Self.CurrentTierIndex)
 	assert.True(t, selfResp.Data.Self.TopReached)

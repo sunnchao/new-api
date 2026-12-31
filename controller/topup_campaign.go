@@ -2,6 +2,7 @@ package controller
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -16,11 +17,11 @@ import (
 )
 
 type adminTopupCampaignAdjustTierRequest struct {
-	UserId          int    `json:"user_id"`
-	CampaignKey     string `json:"campaign_key"`
-	TargetTierIndex int    `json:"target_tier_index"`
-	GrantBonus      bool   `json:"grant_bonus"`
-	Reason          string `json:"reason"`
+	UserId      int     `json:"user_id"`
+	CampaignKey string  `json:"campaign_key"`
+	AmountUSD   float64 `json:"amount_usd"`
+	GrantBonus  bool    `json:"grant_bonus"`
+	Reason      string  `json:"reason"`
 }
 
 // GetTopupCampaign returns the latest campaign period — the one running, else
@@ -74,9 +75,10 @@ func AdminGetUserTopupCampaignProgress(c *gin.Context) {
 	common.ApiSuccess(c, buildAdminTopupCampaignProgressResponse(snapshot, time.Now()))
 }
 
-// AdminAdjustUserTopupCampaignTier raises one user's cumulative campaign
-// progress to the requested 1-based tier and optionally credits only the
-// newly unlocked tier bonus delta to the user's wallet balance.
+// AdminAdjustUserTopupCampaignTier records an incremental USD credit amount
+// for one user in a running campaign period, automatically matches the reached
+// tier, and optionally credits only the newly unlocked tier bonus delta to the
+// user's wallet balance.
 func AdminAdjustUserTopupCampaignTier(c *gin.Context) {
 	var req adminTopupCampaignAdjustTierRequest
 	action := "topup_campaign.tier_adjust"
@@ -119,7 +121,7 @@ func AdminAdjustUserTopupCampaignTier(c *gin.Context) {
 	req.Reason = strings.TrimSpace(req.Reason)
 	params["target_user_id"] = req.UserId
 	params["campaign_key"] = req.CampaignKey
-	params["target_tier_index"] = req.TargetTierIndex
+	params["amount_delta_usd"] = req.AmountUSD
 	params["grant_bonus"] = req.GrantBonus
 	if req.Reason != "" {
 		params["reason"] = req.Reason
@@ -127,11 +129,11 @@ func AdminAdjustUserTopupCampaignTier(c *gin.Context) {
 	}
 
 	res, err := model.AdminAdjustUserTopupCampaignTier(model.AdminTopupCampaignTierAdjustInput{
-		UserId:          req.UserId,
-		CampaignKey:     req.CampaignKey,
-		TargetTierIndex: req.TargetTierIndex,
-		GrantBonus:      req.GrantBonus,
-		Reason:          req.Reason,
+		UserId:      req.UserId,
+		CampaignKey: req.CampaignKey,
+		AmountUSD:   req.AmountUSD,
+		GrantBonus:  req.GrantBonus,
+		Reason:      req.Reason,
 	})
 	if err != nil {
 		params["failure_reason"] = topupCampaignAdjustFailureReason(err)
@@ -139,10 +141,21 @@ func AdminAdjustUserTopupCampaignTier(c *gin.Context) {
 		return
 	}
 
+	matchedTierLabel := "No tier yet"
+	if res.MatchedTierIndex > 0 {
+		matchedTierLabel = fmt.Sprintf("Tier %d", res.MatchedTierIndex)
+	}
 	params["target_username"] = res.User.Username
 	params["amount_delta"] = logger.FormatQuota(int(res.AmountDeltaQuota))
+	params["amount_delta_usd"] = topupCampaignQuotaToUSD(res.AmountDeltaQuota)
+	params["cumulative_amount"] = logger.FormatQuota(int(res.After.AmountQuota))
+	params["cumulative_amount_usd"] = topupCampaignQuotaToUSD(res.After.AmountQuota)
+	params["matched_tier_index"] = res.MatchedTierIndex
+	params["matched_tier"] = matchedTierLabel
 	params["tier_bonus_delta"] = logger.FormatQuota(int(res.TierBonusDeltaQuota))
+	params["tier_bonus_delta_usd"] = topupCampaignQuotaToUSD(res.TierBonusDeltaQuota)
 	params["wallet_credited"] = logger.FormatQuota(int(res.WalletCreditedQuota))
+	params["wallet_credited_usd"] = topupCampaignQuotaToUSD(res.WalletCreditedQuota)
 	if res.GrantBonus && res.WalletCreditedQuota > 0 {
 		action = "topup_campaign.tier_adjust_grant"
 		params["quota"] = logger.FormatQuota(int(res.WalletCreditedQuota))
@@ -167,16 +180,19 @@ func AdminAdjustUserTopupCampaignTier(c *gin.Context) {
 	}
 
 	common.ApiSuccess(c, gin.H{
-		"event_id":               res.Event.Id,
-		"source_id":              res.Event.SourceId,
-		"amount_delta_quota":     res.AmountDeltaQuota,
-		"amount_delta_usd":       topupCampaignQuotaToUSD(res.AmountDeltaQuota),
-		"tier_bonus_delta_quota": res.TierBonusDeltaQuota,
-		"tier_bonus_delta_usd":   topupCampaignQuotaToUSD(res.TierBonusDeltaQuota),
-		"wallet_credited_quota":  res.WalletCreditedQuota,
-		"wallet_credited_usd":    topupCampaignQuotaToUSD(res.WalletCreditedQuota),
-		"grant_bonus":            res.GrantBonus,
-		"progress":               refreshed,
+		"event_id":                res.Event.Id,
+		"source_id":               res.Event.SourceId,
+		"amount_delta_quota":      res.AmountDeltaQuota,
+		"amount_delta_usd":        topupCampaignQuotaToUSD(res.AmountDeltaQuota),
+		"cumulative_amount_quota": res.After.AmountQuota,
+		"cumulative_amount_usd":   topupCampaignQuotaToUSD(res.After.AmountQuota),
+		"matched_tier_index":      res.MatchedTierIndex,
+		"tier_bonus_delta_quota":  res.TierBonusDeltaQuota,
+		"tier_bonus_delta_usd":    topupCampaignQuotaToUSD(res.TierBonusDeltaQuota),
+		"wallet_credited_quota":   res.WalletCreditedQuota,
+		"wallet_credited_usd":     topupCampaignQuotaToUSD(res.WalletCreditedQuota),
+		"grant_bonus":             res.GrantBonus,
+		"progress":                refreshed,
 	})
 }
 
@@ -190,16 +206,14 @@ func topupCampaignAdjustFailureReason(err error) string {
 		return "period_not_started"
 	case errors.Is(err, model.ErrTopupCampaignPeriodEnded):
 		return "period_ended"
-	case errors.Is(err, model.ErrTopupCampaignInvalidTier):
-		return "invalid_tier"
+	case errors.Is(err, model.ErrTopupCampaignInvalidAmount):
+		return "invalid_amount"
 	case errors.Is(err, model.ErrTopupCampaignReasonTooLong):
 		return "reason_too_long"
 	case errors.Is(err, model.ErrTopupCampaignUserNotFound):
 		return "target_not_found"
 	case errors.Is(err, model.ErrTopupCampaignUserNotWhitelisted):
 		return "not_whitelisted"
-	case errors.Is(err, model.ErrTopupCampaignTierAlreadyReached):
-		return "tier_already_reached"
 	case errors.Is(err, model.ErrWalletQuotaLimitExceeded):
 		return "quota_limit_exceeded"
 	default:
@@ -238,10 +252,14 @@ func buildAdminTopupCampaignProgressResponse(snapshot *model.AdminTopupCampaignP
 		tiers = append(tiers, gin.H{
 			"tier_index":              i + 1,
 			"min_amount":              tier.MinAmount,
+			"min_quota":               minQuota,
 			"bonus_amount":            tier.BonusAmount,
 			"cumulative_bonus_amount": topupCampaignQuotaToUSD(cumulativeBonusQuota),
+			"cumulative_bonus_quota":  cumulativeBonusQuota,
 			"reached":                 i <= currentIndex,
+			"amount_delta_quota":      amountDeltaQuota,
 			"amount_delta_usd":        topupCampaignQuotaToUSD(amountDeltaQuota),
+			"tier_bonus_delta_quota":  tierBonusDeltaQuota,
 			"tier_bonus_delta_usd":    topupCampaignQuotaToUSD(tierBonusDeltaQuota),
 			"selectable":              amountDeltaQuota > 0 || tierBonusDeltaQuota > 0,
 		})
@@ -288,6 +306,7 @@ func buildAdminTopupCampaignProgressResponse(snapshot *model.AdminTopupCampaignP
 			"whitelisted":         snapshot.Whitelisted,
 			"adjustable":          adjustable,
 			"unadjustable_reason": unadjustableReason,
+			"quota_per_unit":      common.QuotaPerUnit,
 			"tiers":               tiers,
 		},
 		"progress": gin.H{
