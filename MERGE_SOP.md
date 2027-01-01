@@ -1565,3 +1565,26 @@
   - `bun check -b`：`101` 条既有错误（40 个文件），与 `v1.1.235` 基线完全一致；变更文件中出现的错误均属既有未使用符号（`hero.tsx:59`、`payment-settings-section.tsx:488/566/614/686`、`common-logs-columns.tsx:27/53/64/67`）。
   - Vitest（22 个受影响测试套）：`19/22` 文件、`217/255` 用例通过（含 `theme-radius.test.tsx`、`priority-order.test.tsx`、`priority-guide.test.tsx`、`table-refresh.test.tsx`、`dialog-states.test.tsx`、`multi-key-manage-dialog.test.tsx`、`status-code-risk-dialog.test.tsx`、`floating-window.test.tsx`、`section-page-layout.test.tsx`、`layout.test.ts`、`telegram-login-dialog.test.tsx`、`api-key-group-cell.test.tsx`、`api-key-group-combobox.test.tsx`、`cost-display.test.tsx`、`mobile-card.test.tsx`、`detail-preview.test.tsx`、`channel-quick-options.test.tsx`、`channels-columns-status-tooltip-content.test.tsx`、`theme-color.test.tsx`）；其余 3 个文件共 `38` 项失败均属已知基线 `TypeError: getPageNumbers is not a function`（`channel-test-dialog-endpoints.test.tsx` `7` 例、`pricing-sync.test.tsx` `16` 例、`model-ratio-table-selection.test.tsx` `15` 例，`DataTablePagination` 受 `web/src/lib/utils.js` 遮蔽导出影响）。
   - 生产构建：`cd web && DISABLE_ESLINT_PLUGIN='true' bun run build` 通过（`8.63s`，总计 `69208.5 kB`，gzip `21533.6 kB`）。
+
+#### 发布与工作流
+
+- 版本：`v1.1.236`（在合并记录提交 `70ddb3593` 之后通过 `chore(release): bump version to v1.1.236` 更新 `VERSION` 并保留末尾换行）
+- 标签：`v1.1.236`（轻量 tag，打在版本提交 `3ac30eea3fd3e6de8617976896cf84e1c62b09ef` 上）
+- 推送：`main_sunnchao` 分支与 `v1.1.236` tag（`3ac30eea3`）推送至 `origin`
+- 工作流监测（tag 触发；`Build Electron App` 已随 `#8916` 下线，不再触发）：
+  - `Publish Docker image (Multi-arch)` — run `53118912350`（https://github.com/sunnchao/new-api/actions/runs/53118912350）：整体 `success`（`09:24:03Z -> 09:30:19Z`，总耗时 `6m16s`；`Build & push (amd64) [native]` job `164489475948` `5m35s`、`Build & push (arm64) [native]` job `164489476014` `5m55s`、`Create multi-arch manifests (Docker Hub)` job `164491456168` `0m13s` 均一次性成功）。
+    - 独立核验 `ghcr.io/sunnchao/new-api` 与 `docker.io/sunchaowang/new-api` 的 `:v1.1.236` 与 `:latest`，4 个引用均一致：
+      - OCI Index digest：`sha256:ad957a2fbe65f42e56227194af6ade35c7a6c2eb6d59095d47407950086f391e`
+      - `linux/amd64` manifest digest：`sha256:59bc98f2436a1c831ff5deacebf4698620cf7ac70aee6c9a9ec0a612c1338722`
+      - `linux/arm64` manifest digest：`sha256:c47054efa7d32a4a6b371e00a4a387b4995603795f62469100fb8150a0090a75`
+      - 两个仓库双架构标签均为 `org.opencontainers.image.version=v1.1.236`、`org.opencontainers.image.revision=3ac30eea3fd3e6de8617976896cf84e1c62b09ef`。
+  - `Release (Linux, macOS, Windows)` — run `53118912340`（https://github.com/sunnchao/new-api/actions/runs/53118912340）：整体 `success`（`09:24:03Z -> 09:31:50Z`，总耗时 `7m47s`；`Linux Release` job `164489476050` `6m01s`（含 amd64 无 AVX 启动校验与 arm64）、`Windows Release` job `164489475801` `6m45s`、`macOS Release` job `164489476071` `2m44s` 均一次性成功）。
+    - Release 页面：https://github.com/sunnchao/new-api/releases/tag/v1.1.236（发布于 `2027-01-01T09:29:35Z`，全部 8 个附件均已上传）：
+      - `new-api-v1.1.236`（`156106914` bytes，`sha256:e9c7dab35d256adc80ca439a78531704f220a82b23672a77be1f47a8f496eda5`）
+      - `new-api-arm64-v1.1.236`（`150405385` bytes，`sha256:e12108fae6a99af3cbb876bd8c40798e338fc5813a44c65ddee4a0dc7a15308f`）
+      - `new-api-macos-v1.1.236`（`186105282` bytes，`sha256:7065ca97c4bd9b95c720bbaa954a3c00795458c686fcdda2c854c53e2e3d772c`）
+      - `new-api-v1.1.236.exe`（`158144000` bytes，`sha256:ee2606d835e30bf2f5c25dad548ca8b99cc2feaf013807ee49c3f819f9f6035d`）
+      - `checksums-linux.txt`（`172` bytes，`sha256:b7a17c7fd2fa34bd75610460b4f14b591a9a52a9f3ed3ac0b9c1bf74ff53ccba`）
+      - `checksums-macos.txt`（`89` bytes，`sha256:c1672b94536392ab0b4308bf6d8b57d26ea8b96071160289c29f9efc06666f34`）
+      - `checksums-windows.txt`（`87` bytes，`sha256:cda6350c39be45a2fe87ba41ea0b0eb56cc6e32e5819252aed9b6432176d21c3`）
+      - `THIRD-PARTY-LICENSES.md`（`53840` bytes，`sha256:1ae615716438d89fd69e57e8cb54d20e7d0a00e2372e8a6a1f538359aadea548`）
