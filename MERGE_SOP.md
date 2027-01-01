@@ -1498,3 +1498,70 @@
       - 双架构标签均为 `org.opencontainers.image.version=v1.1.235`、`org.opencontainers.image.revision=f7a5830fedc6f8823621f60a02c655b69dd6c920`。
   - `Release (Linux, macOS, Windows)` — run `53048532595`（https://github.com/sunnchao/new-api/actions/runs/53048532595）：整体 `success`（`22:28:25Z -> 22:35:59Z`，总耗时 `7m34s`；`macOS Release` job `164264982389` `5m05s`、`Linux Release` job `164264982682` `5m41s`（含 amd64 无 AVX 启动校验与 arm64）、`Windows Release` job `164264982702` `7m31s` 均一次性成功）。
     - Release 页面：https://github.com/sunnchao/new-api/releases/tag/v1.1.235（发布于 `2026-12-31T22:32:56Z`，全部 8 个附件均已上传：`new-api-v1.1.235`、`new-api-arm64-v1.1.235`、`new-api-macos-v1.1.235`、`new-api-v1.1.235.exe`、`checksums-linux.txt`、`checksums-macos.txt`、`checksums-windows.txt` 与 `THIRD-PARTY-LICENSES.md`）。
+
+### 2027-01-01 — 合并 upstream/main 到 main_sunnchao（版本 v1.1.236）
+
+#### 基本轨迹
+
+- 合并提交：`8ec8e04bc`（`8ec8e04bcc5bb2cd84b1bbfdfccd254425984249`） — `Merge upstream/main into main_sunnchao`
+- 合并前本地 HEAD：`bd8f1cbab`（`bd8f1cbabff19a5d4b3224c1036b246e9a6f027b`，`feat(usage-logs): show client name in usage logs`，领先 `origin/main_sunnchao` `a07ae10af` 1 个提交）
+- 上游 HEAD：`ed47b314c`（`ed47b314c0779298515cd3c9d75488eb5526432b`，`fix(payment): add optional Epay RSA create-response verify skip and pre-save probe (#8933)`；较任务检测基线 `6db16c763` 新增 `#8933`）
+- merge-base：`276da3bd2`（`276da3bd240f31dd90aad57a8f4e18cbc7b13d68`）
+- 上一次上游同步：`266fd6aa8`（将 `276da3bd2` 合入本地 `e4ee94877`）
+- 合并前本地独有提交（自上次上游同步以来，first-parent）：
+  - `6c16eaaf1` `docs: record v1.1.235 upstream merge in merge SOP`
+  - `f7a5830fe` `chore(release): bump version to v1.1.235`
+  - `a07ae10af` `docs: record v1.1.235 workflow results in merge SOP`
+  - `bd8f1cbab` `feat(usage-logs): show client name in usage logs`
+- 上游新增提交：3 个，涉及 132 个文件，`+3192 / -1407`
+- 合并提交相对本地第一父提交：132 个文件，`+3192 / -1407`
+- 上游最新 Tag / Release：仍为 `v1.0.0`（无新 Tag / Release）
+
+#### 上游提交清单（`276da3bd2..ed47b314c`）
+
+- `9589b176b` fix(channels): improve channel cards, priority dragging and action dialogs (#8931)
+- `6db16c763` fix(web): apply the selected corner radius across the console (#8930)
+- `ed47b314c` fix(payment): add optional Epay RSA create-response verify skip and pre-save probe (#8933)
+
+#### 冲突文件与解决方案
+
+- 本次合并无内容冲突（0 个冲突文件）。
+- 全部 28 个重叠文件均自动合并通过，逐一复核确认本地定制与上游新增完整共存：
+  - 后端（3 个重叠文件）：
+    - `controller/subscription_payment_epay.go`：保留 `CompleteSubscriptionOrder` 第 5 参数 `c.ClientIP()` 及续费/失败保护，合入 `startEpayPurchase` 新参数 `operation_setting.GetPaymentSetting().EpaySkipCreateResponseVerify`。
+    - `middleware/access_token_routes.go`：保留本地自定义访问令牌规则，合入 `"POST /api/option/epay/probe": accessTokenScopeRule("option:write")`。
+    - `router/api-router.go`：保留本地路由与 Waffo Pancake 管理端点，合入 root 路由 `optionRoute.POST("/epay/probe", controller.ProbeEpaySettings)`。
+  - 其余后端新增变更（2 个无重叠文件）：`controller/topup.go`（`startEpayPurchase` 可选跳过下单响应验签、区分缺签名与验签失败、新增 `ProbeEpaySettings` 无落盘探测接口，使用 `common.DecodeJson`/`common.Unmarshal`/`common.JoinBaseURLAndRequestPath`）与 `setting/operation_setting/payment_setting.go`（新增 `EpaySkipCreateResponseVerify` 默认 `false`）。
+  - 前端（25 个重叠文件）：
+    - `web/src/features/usage-logs/components/columns/common-logs-columns.tsx`、`common-log-mobile-card.tsx`、`log-cost-display.tsx`、`cost-display.test.tsx`：完整保留本地 `client_name` 客户端名称列与移动卡片字段，仅合入上游圆角令牌与 `Button` 调整。
+    - `web/src/features/system-settings/{billing/index.tsx,billing/section-registry.tsx,integrations/payment-settings-section.tsx,models/group-ratio-form.tsx,types.ts}`：完整保留本地 `InvoiceAllowSubscriptionRecordsEnabled`、`WaffoPancakeUnitPrice`、`WaffoPancakeMinTopUp`、`topup_campaign_setting.*` 等定制，合入上游 `payment_setting.epay_skip_create_response_verify` 开关及 Epay RSA 保存前探测拦截（配置 Epay RSA 时需通过「探测支付链接」后才启用「保存全部设置」）。
+    - `web/src/features/channels/index.tsx`、`web/src/components/{group-badge.tsx,layout/components/mobile-drawer.tsx,layout/components/public-header.tsx}`、`web/src/features/{auth/auth-layout.tsx,home/components/sections/hero.tsx,home/components/sections/how-it-works.tsx,system-info/components/system-instances-panel.tsx}`、`web/src/styles/theme.css`：完整保留本地推广导航（`PromotionNavContent`）等定制，合入上游渠道卡片视图（`wrapActions={viewMode === 'card'}`）及全局圆角比例体系（`--radius-auto`）。
+    - `web/src/i18n/locales/{en,fr,ja,ru,vi,zh,zh-TW}.json`（7 个）：无冲突自动合并，各语种均由 `8120` 键增至 `8145` 键（`+25`）。
+
+#### 合并复核说明
+
+- 已按门禁查阅 `.agents/rules/billing.md`、`web/AGENTS.md` 以及 `.agents/skills/{i18n-translate,shadcn-ui,vercel-react-best-practices}/SKILL.md`；本次合并无 `model/`、GORM 模型、数据库迁移、`pluginkit/`、`relaykit/`、`tokenkit/` 或 `common/quota_math.go` 变更，不涉及三数据库 schema 变更与独立子模块构建。
+- **自有定制保留核查**：
+  - `model/topup.go` 6 处 `GrantTopupCampaignBonus` 钩子完整保留（第 `313`、`378`、`611`、`680`、`737`、`796` 行）。
+  - `target_tier_index` 与手动调档审计兼容逻辑完整保留（`controller/topup_campaign.go`、`model/audit_other.go`、`web/src/features/usage-logs/audit/`）。
+  - `CompleteSubscriptionOrder` 全部活跃调用方第 5 参数 `c.ClientIP()` / `callerIp` 完整保留（`controller/subscription_payment_epay.go`、`topup_creem.go`、`topup_stripe.go`、`topup_waffo_pancake.go`）。
+  - `RequestIp` 与 `client_name` 客户端名称列完整保留（`model/log.go`、`service/log_client.go`、`controller/log.go`、`web/src/features/usage-logs/`）。
+  - Chirou/Sub2API OAuth 与额度迁移（`SUB2API_SSO_ENABLED`、`SyncTopicSub2APIOAuth`、`ReloadSub2APIOAuthCache`）与推广导航（`PromotionNavContent`）完整保留。
+  - Electron 桌面端保持下线状态（`electron/` 与 `.github/workflows/electron-build.yml` 均无已跟踪文件）。
+- 全量变更清单可用 `git diff --name-status bd8f1cbab 8ec8e04bc` 追溯。
+
+#### 验证结果
+
+- 格式、空白与冲突标记：`gofmt -l`（5 个变更 `.go` 文件）、`git diff --cached --check` 均通过，全仓无冲突标记；`common/log_text.zh-CN.json` JSON 解析通过。
+- Go 编译与定向测试（Go `1.26.12`，前端构建先行完成，无 `web/dist` 竞态）：
+  - `go build ./... && go test ./... -run '^$' -count=1`：全部包编译通过。
+  - `go test ./setting/operation_setting ./middleware ./router . -count=1`：全部通过（`operation_setting` `0.343s`、`middleware` `2.602s`、`router` `10.336s`、根包 `1.002s`）。
+  - `go test ./controller -run 'TestEpay|TestPayment|TestTopUp|TestTopup|TestSubscription|TestStripe|TestWaffo|TestPancake|TestLog' -skip 'TestRelayKeepAlive' -count=1`：`PASS`（`5.575s`，跳过既有 `TestRelayKeepAlive*` nil-Redis panic 基线）。
+  - `go test ./controller -run 'Test.*Export|Test.*Client|TestEpayRSAMode' -count=1 -v`：`PASS`（`1.770s`）；`go test ./model -run 'Test.*Log|Test.*TopUp|Test.*Topup|Test.*Campaign|Test.*Subscription' -count=1`：`PASS`（`0.853s`）。
+- 前端校验与构建：
+  - `cd web && bun run i18n:sync`：7 语种均为 `8145` 键，`missingCount: 0`、`extrasCount: 0`，25 个上游新增键在 7 语种中存在性与 `{{variable}}` 占位符一致（`0` 误差）；未翻译计数维持基线（`ja: 5`、`ru: 7`、`zh: 3`，其余为 `0`）。校验后已还原 `web/src/i18n/locales/_reports/` 并删除 `_sync-report.json`。
+  - `oxfmt -c .oxfmtrc.json --check`（117 个变更 TS/TSX 文件）：仅 4 个上游/基线文件存在格式差异（`auth-layout.tsx`、`how-it-works.tsx`、`system-instances-panel.tsx`、`payment-settings-section.tsx`），未做无关重排。
+  - `oxlint -c .oxlintrc.json --quiet`（111 个匹配文件）：报告 `11 warnings`、`18 errors`（均为上游/基线文件中的 React Compiler 规则告警，包括 `channel-provider-picker.tsx:183`、`telegram-bind-dialog.tsx:85`、`settings-page-context.tsx:152`、`channel-selector-dialog.tsx:90`、`payment-settings-section.tsx:1186`、`edit-tag-dialog.tsx:98`、`channel-status.tsx:57/59/64`、`request-plugin-try-panel.tsx:564`、`channels-table.tsx:337/525`、`use-channel-priority-drag.ts:231/504/628`、`floating-window.tsx:227`、`activity-time-cell.tsx:59`、`password-strength.tsx:203`）。
+  - `bun check -b`：`101` 条既有错误（40 个文件），与 `v1.1.235` 基线完全一致；变更文件中出现的错误均属既有未使用符号（`hero.tsx:59`、`payment-settings-section.tsx:488/566/614/686`、`common-logs-columns.tsx:27/53/64/67`）。
+  - Vitest（22 个受影响测试套）：`19/22` 文件、`217/255` 用例通过（含 `theme-radius.test.tsx`、`priority-order.test.tsx`、`priority-guide.test.tsx`、`table-refresh.test.tsx`、`dialog-states.test.tsx`、`multi-key-manage-dialog.test.tsx`、`status-code-risk-dialog.test.tsx`、`floating-window.test.tsx`、`section-page-layout.test.tsx`、`layout.test.ts`、`telegram-login-dialog.test.tsx`、`api-key-group-cell.test.tsx`、`api-key-group-combobox.test.tsx`、`cost-display.test.tsx`、`mobile-card.test.tsx`、`detail-preview.test.tsx`、`channel-quick-options.test.tsx`、`channels-columns-status-tooltip-content.test.tsx`、`theme-color.test.tsx`）；其余 3 个文件共 `38` 项失败均属已知基线 `TypeError: getPageNumbers is not a function`（`channel-test-dialog-endpoints.test.tsx` `7` 例、`pricing-sync.test.tsx` `16` 例、`model-ratio-table-selection.test.tsx` `15` 例，`DataTablePagination` 受 `web/src/lib/utils.js` 遮蔽导出影响）。
+  - 生产构建：`cd web && DISABLE_ESLINT_PLUGIN='true' bun run build` 通过（`8.63s`，总计 `69208.5 kB`，gzip `21533.6 kB`）。
