@@ -1588,3 +1588,72 @@
       - `checksums-macos.txt`（`89` bytes，`sha256:c1672b94536392ab0b4308bf6d8b57d26ea8b96071160289c29f9efc06666f34`）
       - `checksums-windows.txt`（`87` bytes，`sha256:cda6350c39be45a2fe87ba41ea0b0eb56cc6e32e5819252aed9b6432176d21c3`）
       - `THIRD-PARTY-LICENSES.md`（`53840` bytes，`sha256:1ae615716438d89fd69e57e8cb54d20e7d0a00e2372e8a6a1f538359aadea548`）
+
+### 2027-01-02 — 合并 upstream/main 到 main_sunnchao（版本 v1.1.237）
+
+#### 基本轨迹
+
+- 合并提交：`8873bc0cd`（`8873bc0cdbfa9cf54c138cb0f721eea6112ec697`） — `Merge upstream/main into main_sunnchao`
+- 合并前本地 HEAD / `origin/main_sunnchao`：`ad784ec00`（`ad784ec00b83ddeb02d1e1247cd8a14e68663e5d`，`docs: record v1.1.236 workflow results in merge SOP`）
+- 上游 HEAD：`37108f3bf`（`37108f3bf7d87d974bae379dd9d5acb5b0038022`，`fix(perf_metrics): exclude request plugin rejections from model performance metrics (#8955)`）
+- merge-base：`ed47b314c`（`ed47b314c0779298515cd3c9d75488eb5526432b`）
+- 上一次上游同步：`8ec8e04bc`（将 `ed47b314c` 合入本地 `bd8f1cbab`）
+- 合并前本地独有提交（自上次上游同步以来，first-parent）：
+  - `70ddb3593` `docs: record v1.1.236 upstream merge in merge SOP`
+  - `3ac30eea3` `chore(release): bump version to v1.1.236`
+  - `ad784ec00` `docs: record v1.1.236 workflow results in merge SOP`
+- 上游新增提交：3 个，涉及 15 个文件，`+380 / -177`
+- 合并提交相对本地第一父提交：15 个文件，`+403 / -206`
+- 上游最新 Tag / Release：仍为 `v1.0.0`（无新 Tag / Release）
+
+#### 上游提交清单（`ed47b314c..37108f3bf`）
+
+- `8e36c7439` fix(billing): charge subscription overruns in full at settlement (#8921)
+- `a5fc85fc8` fix(relaykit): use low as the minimum thinking level for gemini-3.8-flash (#8950)
+- `37108f3bf` fix(perf_metrics): exclude request plugin rejections from model performance metrics (#8955)
+
+#### 冲突文件与解决方案
+
+| 文件 | 解决方案 |
+| --- | --- |
+| `model/subscription.go` | `PreConsumeUserSubscription` 改用上游 `sub.canReserve(consumeAmount)`（传按计费模式计算后的 `consumeAmount` 而非原始 `amount`，兼容按次订阅 `consumeAmount = 1`），保留本地 `logSubscriptionCandidateDebug`、`insufficientErr`（超支时 `remain` 夹紧至 `>= 0`）与小时/日/周/月 4 项周期限额校验；采用上游 `SubscriptionQuotaChange`、`adjustSubscriptionQuota` 与 `applySubscriptionDeltaTx`（结算阶段不再将正差额截断于 `AmountTotal`，仅防 `int64` 溢出并记 `SysError`），同时在 `applySubscriptionDeltaTx` 中保留 4 项周期限额计数器按 `applied` 同步更新（夹紧于 `[0, math.MaxInt64]`），并完整保留本地 `AdminUserSubscriptionOverview` 与 `AdminListAllUserSubscriptions`。 |
+| `service/billing_session.go` | `Settle` 采用上游 `recordSubscriptionChange(s.relayInfo, sub.settlement)`，同时保留本地 `sub.BillingMode != model.SubscriptionBillingModeRequest` 守卫（避免按次订阅的零值 `sub.settlement` 覆盖 `syncRelayInfo()` 写入的订阅总量与已用数，并保持 `SubscriptionPostDelta == 0`）。 |
+| `service/funding_source.go` | `SubscriptionFunding` 同时保留上游 `AmountUsedBefore` / `settlement model.SubscriptionQuotaChange` 与本地 `BillingMode` / `requireExplicitGroup` / `subscriptionOnly`；`Settle` 保留 `delta == 0` 清零与按次订阅仅调 `model.SettleTokenQuota(delta, token)` 分支，其余走上游 `model.SettleSubscriptionQuota` 并记录 `s.settlement`。 |
+| `service/log_info_generate.go` | `appendBillingInfo` 保留本地 `subscription_billing_mode` 输出，采用上游 `appendSubscriptionCharge`（`subscription_remain` 现按 `AmountTotal - AmountUsed` 记录，超支时可为负值，无会话兼容路径与异步任务差额/退款日志均统一记录订阅消耗）及 `else if relayInfo.BillingSource != ""`。 |
+| `service/subscription_settle_test.go` | 合入上游新增导入并移除本地 `newBillingTestContext` 已有定义下未使用的 `net/http/httptest` 与 `github.com/gin-gonic/gin`；上游新增 `TestSubscriptionRefundWhileOverdrawn` 的 `model.PreConsumeUserSubscription` 调用补齐本地第 6 参数 `""`（分组参数）。 |
+| `service/task_billing.go` | `taskAdjustFunding` 保留本地按次订阅分支（`delta < 0` 退 1 次，`delta >= 0` 不调订阅用量），配额模式任务采用上游 `model.SettleSubscriptionQuota` 并在 `other` 上调用 `appendSubscriptionCharge`。 |
+
+#### 合并复核说明
+
+- 已按强制门禁通读 `.agents/rules/billing.md`；本次合并无前端文件、`web/src/i18n/locales/*.json`、`pluginkit/`、`tokenkit/`、GORM schema 或数据库迁移变更，仅改动 Go 代码与 `common/log_text.zh-CN.json`。
+- 复核其余 3 个自动合并重叠文件（`relay/common/relay_info.go`、`service/quota.go`、`service/text_quota_test.go`）及 6 个干净合入文件（`common/log_text.zh-CN.json`、`pkg/perf_metrics/metrics_test.go`、`pkg/perf_metrics/outcome.go`、`relaykit/relayconvert/reasoning/gemini.go`、`relaykit/relayconvert/reasoning/gemini_test.go`、`service/billing.go`），确认无语义冲突：
+  - `relay/common/relay_info.go`：保留 `SubscriptionBillingMode`，`SubscriptionAmountUsedAfterPreConsume` 替换为 `SubscriptionAmountUsedBefore` 与 `SubscriptionAmountUsed`。
+  - `service/billing.go`：无 `BillingSession` 兼容路径的订阅请求改走 `model.SettleSubscriptionQuota` 并调用 `recordSubscriptionChange`。
+  - `service/quota.go`：`PostConsumeQuota` 改接 `SubscriptionQuotaChange` 并在 `quota != 0` 时调用 `recordSubscriptionChange`；`checkAndSendSubscriptionQuotaNotify` 改用 `SubscriptionAmountUsedBefore` / `SubscriptionAmountUsed`。
+  - `service/text_quota_test.go`：SQLite DSN 增补 `&_txlock=immediate`，并将 `testConcurrentSubscriptionSettlement` 纳入 `TestFixedPriceBillingDatabaseMatrix`，断言更新为按实扣减超支额度。
+  - `common/log_text.zh-CN.json`：`"subscription %d exhausted at settlement, %d quota of the final delta uncovered"` 替换为 `"subscription %d usage reached the int64 limit, %d quota could not be recorded"`（配合 `SysError`）。
+  - `pkg/perf_metrics/` 与 `relaykit/relayconvert/reasoning/`：干净合入 `#8955`（本地请求插件拒绝 `ErrorCodeRequestRejected` 计入 `OutcomeIgnored`，上游同名错误与插件故障仍计 `OutcomeFailure`）与 `#8950`（`gemini-3.8-flash` 最低思考级别为 `low`）。
+- **行为变化提醒**：
+  - 结算阶段发生订阅超支时，超支额现全额计入 `user_subscriptions.amount_used` 及本地小时/日/周/月周期计数器，不再截断至 `amount_total`；使用日志 `other.subscription_remain` 可为负值（管理端总览接口 `AdminListAllUserSubscriptions` 仍保持 `AmountRemaining >= 0` 的既有契约）。
+- **自有定制保留核查**：
+  - `model/topup.go` 6 处 `GrantTopupCampaignBonus` 钩子完整保留（第 `313`、`378`、`611`、`680`、`737`、`796` 行）。
+  - `target_tier_index` 与手动调档审计兼容逻辑完整保留（`controller/topup_campaign.go`、`model/audit_other.go`、`web/src/features/usage-logs/audit/`）。
+  - `CompleteSubscriptionOrder` 全部活跃调用方第 5 参数 `c.ClientIP()` / `callerIp` 完整保留（`controller/subscription_payment_epay.go`、`topup_creem.go`、`topup_stripe.go`、`topup_waffo_pancake.go`）。
+  - `RequestIp` 与 `client_name` 客户端名称列完整保留（`model/log.go`、`controller/log.go`、`controller/log_export_test.go`、`web/src/features/usage-logs/`）。
+  - Chirou/Sub2API OAuth 与额度迁移（`SUB2API_SSO_ENABLED`、`SyncTopicSub2APIOAuth`、`ReloadSub2APIOAuthCache`）与推广导航（`PromotionNavContent`）完整保留。
+  - Electron 桌面端保持下线状态（`electron/` 与 `.github/workflows/electron-build.yml` 均无已跟踪文件）。
+- 全量变更清单可用 `git diff --name-status ad784ec00 8873bc0cd` 追溯。
+
+#### 验证结果
+
+- 格式、空白与冲突标记：`gofmt -l`（全部变更 `.go` 文件）、`git diff --cached --check` 均通过，全仓无冲突标记；`common/log_text.zh-CN.json` JSON 解析通过（`880` 键）。
+- 独立子模块：`cd relaykit && GOWORK=off go build ./... && GOWORK=off go test ./... -count=1` 全部通过（含 `relaykit/relayconvert/reasoning` `0.449s`）；`pluginkit/` 与 `tokenkit/` 本次无变更。
+- 根模块编译与测试（`go version go1.26.12 darwin/arm64`；本次无前端改动）：
+  - `go build ./... && go test ./... -run '^$' -count=1`：全部包编译通过。
+  - `go test ./service ./pkg/perf_metrics ./relay/common ./model -count=1`：全部通过（`service` `16.037s`、`pkg/perf_metrics` `0.603s`、`relay/common` `0.405s`、`model` `8.897s`）。
+  - `go test ./common -count=1`：通过（`1.221s`）。
+  - `go test ./controller -run 'Test.*Subscription|Test.*Log|Test.*TopUp|Test.*Topup' -skip 'TestRelayKeepAlive' -count=1`：通过（`11.906s`，跳过既有 `TestRelayKeepAlive*` nil-Redis panic 基线）。
+  - `go test . -count=1`：通过（`0.839s`）。
+  - 关键定向用例（均 `PASS`）：`TestSettleUserSubscriptionDelta`、`TestSubscriptionRefundWhileOverdrawn`、`TestBillingSessionSubscriptionSettleOverrunSwitchesPlanAndRejects`、`TestSubscriptionOverrunRejectedDuringRealtimeButChargedAtSettlement`、`TestRecalculateTaskQuota_SubscriptionOverrunChargesFullDelta`、`TestBillingSessionRequestSubscriptionSettlesTokenOnly`、`TestFixedPriceBillingDatabaseMatrix/sqlite`（含 `settlement` 与 `concurrent_subscription_settlement`）。
+- **数据库联调说明（未完成真机 MySQL / PostgreSQL 实测）**：本次变更无 schema / 迁移 / 原生 SQL 修改（继续复用 `lockForUpdate(tx)` 与 GORM `First` / `Save`），SQLite `3.50.4` 下全量 `model` 与 `service` 测试通过；因本机 OrbStack 数据盘 `/Volumes/T7 Mac/工作/docker` 当前未挂载，且无本地 `mysqld` / `postgres` 可执行文件，`TestFixedPriceBillingDatabaseMatrix/mysql` 与 `postgres` 子测试已跳过，未能执行真实 MySQL / PostgreSQL 并发联调，故不声明已完成真机三库验证。
+- 前端与 i18n：本次上游与合并均未涉及 `web/` 文件，未重复运行 `bun run i18n:sync`、`vitest` 或 `bun run build`（后续 tag 触发的 Docker / Release 工作流将完整构建前端）。
