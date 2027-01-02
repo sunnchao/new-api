@@ -1745,3 +1745,24 @@
 - **本机磁盘限制说明**：`go test ./... -run '^$' -count=1` 并发链接全部测试包时，`/System/Volumes/Data`（仅剩 `1.2Gi` 可用，`~/Library/Caches/go-build` 占用 `82G`）触发 `No space left on device`；改为逐包串行预编译检查时前 50 个额外包均通过，于 `relay/channel/sub2api` 链接阶段再次受剩余空间（`384Mi`）限制中止。本次全部变更包编译与单测以及根模块 `go build ./...` 均已通过，全量冷构建另由后续 Docker / Release 工作流在干净 runner 上验证。
 - **数据库联调说明**：本次变更无 schema / 迁移 / 原生 SQL 修改；本机无 `mysqld` / `postgres` / `mysql` / `psql`，`/Volumes/T7 Mac/工作/docker` 未挂载且 OrbStack 未运行，未执行真实 MySQL / PostgreSQL 联调（SQLite 测试库下 `service`、`controller`、`router` 单测均通过）。
 - `relaykit/`、`tokenkit/`、`pluginkit/` 与 `web/` 本次无变更，未重复运行子模块或前端校验。
+
+#### 发布与工作流
+
+- 版本：`v1.1.238`（在合并记录提交 `eb3292e86` 之后通过 `chore(release): bump version to v1.1.238` 更新 `VERSION` 并保留末尾换行）
+- 标签：`v1.1.238`（轻量 tag，打在版本提交 `71e733ca83d1af1940920f798cc701404788e02d` 上）
+- 推送：`main_sunnchao` 分支与 `v1.1.238` tag（`71e733ca8`）推送至 `origin`
+- 工作流监测（tag 触发；`Build Electron App` 已随 `#8916` 下线，未触发）：
+  - `Publish Docker image (Multi-arch)` — run `53295696175`（https://github.com/sunnchao/new-api/actions/runs/53295696175）：整体 `success`（`12:12:54Z -> 12:19:12Z`，总耗时 `6m18s`；`Build & push (amd64) [native]` job `165049882792` `5m55s`、`Build & push (arm64) [native]` job `165049882954` `5m33s`、`Create multi-arch manifests (Docker Hub)` job `165051978801` `0m19s` 均一次性成功）。
+    - 独立核验 `ghcr.io/sunnchao/new-api` 与 `docker.io/sunchaowang/new-api` 的 `:v1.1.238` 与 `:latest`，4 个引用均一致：
+      - OCI Index digest：`sha256:512d261012d29d36fcb75f2e79add3ad8c645a0ebf99a12b5bed24b9b9417a1d`
+      - `linux/amd64` manifest digest：`sha256:2e9ea453b1aa7cdb09f715be69c480dcd576a1d3df402a6a346e979990360099`
+      - `linux/arm64` manifest digest：`sha256:71a21b9c3cb38fb4a48876d8a1a2ccba8ec2ec58a37bd7c48620c8fba0fb3df5`
+      - 两个仓库双架构标签均为 `org.opencontainers.image.version=v1.1.238`、`org.opencontainers.image.revision=71e733ca83d1af1940920f798cc701404788e02d`。
+  - `Release (Linux, macOS, Windows)` — run `53295696076`（https://github.com/sunnchao/new-api/actions/runs/53295696076）：部分成功（整体 `failure`）。`Linux Release`（job `165049882845`，`5m13s`，含 amd64 无 AVX 启动校验与 arm64）与 `Windows Release`（job `165049883128`，`7m06s`）均一次性成功并发布至 `v1.1.238` Release（https://github.com/sunnchao/new-api/releases/tag/v1.1.238，发布于 `2027-01-02T12:17:56Z`，当前已上传 6 个附件）：
+    - `new-api-v1.1.238`（`156111010` bytes，`sha256:a2b99d2759bfede81a14edf736451283134a31972463b86cdf689d7f23d49091`）
+    - `new-api-arm64-v1.1.238`（`150405385` bytes，`sha256:006b0df8c86f114738a363ff177344462c89bd58ba69f8859950ea6414281a0c`）
+    - `new-api-v1.1.238.exe`（`158147072` bytes，`sha256:267257cc49c84ac11f070d432b063688f482c6665a4ceb4c948627a82ab2504e`）
+    - `checksums-linux.txt`（`172` bytes，`sha256:d91897948ce5e6be81329796e29404bc58a0c26569ca3b3502ce5203509f9573`）
+    - `checksums-windows.txt`（`87` bytes，`sha256:5e8bfe81bc7b9728fa92987b92e9b79d4ede987d196841377f1cd1833553ba4e`）
+    - `THIRD-PARTY-LICENSES.md`（`53840` bytes，`sha256:1ae615716438d89fd69e57e8cb54d20e7d0a00e2372e8a6a1f538359aadea548`）
+    - `macOS Release` 首次（job `165049883181`，`12:12:54Z -> 12:27:55Z`）与 `gh run rerun 53295696076 -R sunnchao/new-api --failed` 重跑（job `165055517114`，`12:29:00Z -> 12:44:01Z`）均因 GitHub 托管 macOS arm64 runner 容量不足未分配到机器（`steps: 0`，满 `15m01s` 后 `cancelled`，报错 `The job was not acquired by Runner of type hosted even after multiple attempts`，附注 `Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.`），待容量恢复后可执行 `gh run rerun 53295696076 -R sunnchao/new-api --failed` 补齐 `new-api-macos-v1.1.238` 与 `checksums-macos.txt`。
