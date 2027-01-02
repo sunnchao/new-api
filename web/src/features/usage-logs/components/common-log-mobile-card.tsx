@@ -30,7 +30,11 @@ import { Button } from '@/components/ui/button'
 import { toIntlLocale } from '@/i18n/languages'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import dayjs from '@/lib/dayjs'
-import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
+import {
+  formatLogQuota,
+  formatTimestampToDate,
+  hasTokenName,
+} from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import type { UsageLog } from '../data/schema'
@@ -86,6 +90,7 @@ export function CommonLogMobileCard<TData>(props: {
   const balanceMigration = isBalanceMigrationLog(other)
   const timing = isTimingLogType(log.type) && !balanceMigration
   const model = formatModelName(log)
+  const tokenName = logTokenName(log, t)
   const config = getLogTypeConfig(log.type, other)
   const group = log.group || other?.group || ''
   const groupRatio =
@@ -133,8 +138,8 @@ export function CommonLogMobileCard<TData>(props: {
     },
     token: {
       label: t('Token'),
-      value: logTokenName(log, t),
-      visible: displayable && props.cells.has('token_name') && !!log.token_name,
+      value: tokenName,
+      visible: displayable && props.cells.has('token_name') && !!tokenName,
       sensitive: true,
     },
     group: {
@@ -268,6 +273,7 @@ export function CommonLogMobileCard<TData>(props: {
               fieldContent = (
                 <StatusBadge
                   label={field.value}
+                  wrapLabel={log.token_id > 0 && !hasTokenName(log.token_name)}
                   copyable={false}
                   icon={KeyRound}
                   className='border-border/60 bg-muted/30 text-foreground max-w-full border px-1.5 py-0.5 text-sm'

@@ -108,6 +108,7 @@ import {
   RequestPluginAdminSteps,
   RequestPluginRecord,
 } from '../request-plugin-record'
+import { useLogSensitiveVisible } from '../usage-logs-provider'
 import { DetailRow, DetailSection } from './log-detail-layout'
 
 // Maps a channel-update changed-field token (as recorded by the backend audit)
@@ -599,6 +600,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
   const other = parseLogOther(props.log.other)
   const typeConfig = getLogTypeConfig(props.log.type, other)
+  const tokenName = useLogSensitiveVisible() ? logTokenName(props.log, t) : ''
 
   const isViolation = isViolationFeeLog(other)
   const isBalanceMigration = isBalanceMigrationLog(other)
@@ -820,13 +822,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
             <DetailRow label={t('Retry Chain')} value={channelChain} mono />
           )}
 
-          {props.log.token_name && (
-            <DetailRow
-              label={t('Token')}
-              value={logTokenName(props.log, t)}
-              mono
-            />
-          )}
+          {tokenName && <DetailRow label={t('Token')} value={tokenName} mono />}
 
           {(props.log.group || other?.group) && (
             <DetailRow

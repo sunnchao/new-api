@@ -31,6 +31,7 @@ import {
   getCachePriceLabels,
   getTierCachePricingMode,
 } from '@/features/pricing/lib/cache-pricing'
+import { formatTokenName } from '@/lib/format'
 import { translateServerText } from '@/lib/server-error-message'
 
 import type { UsageLog } from '../data/schema'
@@ -673,7 +674,7 @@ export function logTokenName(
 ): string {
   return log.token_id === 0
     ? translateServerText(t, log.token_name)
-    : log.token_name
+    : formatTokenName(log.token_name, log.token_id, t)
 }
 
 const TOPUP_CAMPAIGN_FAILURE_REASONS: Record<string, string> = {
