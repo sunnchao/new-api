@@ -1840,3 +1840,26 @@
     - `oxlint`（23 文件）报告 8 warnings、6 errors（`api-keys-columns.tsx:43` 重复导入、`api-key-listing.test.tsx:87`、`mobile-card.test.tsx:72`、`flow-charts.tsx:277` 既有 `useEffect`、`api-keys-mutate-drawer.tsx:314,555`），均非本次合并新增。
     - `bun check -b` 共 101 errors / 40 files（受影响 4 文件均为既有基线：`api-keys-mutate-drawer.test.tsx:327` 缺 `backup_group`、`api-keys-columns.tsx`、`api-keys-mutate-drawer.tsx:118` `ReactNode`、`common-logs-columns.tsx` 未使用导入），无新增 TS 错误。
   - 生产构建：`cd web && DISABLE_ESLINT_PLUGIN='true' bun run build` 通过（`5.29s`，总计 `69210.5 kB`，gzip `21534.2 kB`）。
+
+#### 发布与工作流
+
+- 版本：`v1.1.239`（在合并记录提交 `ee1eec791` 之后通过 `chore(release): bump version to v1.1.239` 更新 `VERSION` 并保留末尾换行）
+- 标签：`v1.1.239`（轻量 tag，打在版本提交 `ed7a097296479ccb30ffe313f082b7ad9a9c619a` 上）
+- 推送：`main_sunnchao` 分支与 `v1.1.239` tag（`ed7a09729`）推送至 `origin`；`origin/main` 保持 `d59561fd6c62ca09f014fd2ac44639be5fe28762` 未改动
+- 工作流监测（tag 触发；`Build Electron App` 已随 `#8916` 下线，未触发）：
+  - `Publish Docker image (Multi-arch)` — run `53307974112`（https://github.com/sunnchao/new-api/actions/runs/53307974112）：整体 `success`（`14:05:27Z -> 14:12:34Z`，总耗时 `7m07s`；`Build & push (arm64) [native]` job `165088438020` `4m47s`、`Build & push (amd64) [native]` job `165088438260` `6m42s`、`Create multi-arch manifests (Docker Hub)` job `165090861171` `0m20s` 均一次性成功）。
+    - 独立核验 `ghcr.io/sunnchao/new-api` 与 `docker.io/sunchaowang/new-api` 的 `:v1.1.239` 与 `:latest`，4 个引用均一致：
+      - OCI Index digest：`sha256:12cc35dd51d32d9620229e4c4c080a5fff7fba6b0d9ef4b281d5f64a905794d3`
+      - `linux/amd64` manifest digest：`sha256:0e65a20a2a79402af16f5c81500d7ad7f7e4da387dcf3aa546a7215380f9eba2`
+      - `linux/arm64` manifest digest：`sha256:e0e38d4e7250f78592243069971d53f9699fc9ccff68f51836c472ce73df89e2`
+      - 两个仓库双架构标签均为 `org.opencontainers.image.version=v1.1.239`、`org.opencontainers.image.revision=ed7a097296479ccb30ffe313f082b7ad9a9c619a`。
+  - `Release (Linux, macOS, Windows)` — run `53307974033`（https://github.com/sunnchao/new-api/actions/runs/53307974033）：整体 `success`（`14:05:27Z -> 14:12:23Z`，总耗时 `6m56s`；`Linux Release` job `165088437708` `5m48s`（含 amd64 无 AVX 启动校验与 arm64）、`macOS Release` job `165088438095` `4m11s`、`Windows Release` job `165088438108` `6m54s` 均一次性成功）。
+    - Release 页面：https://github.com/sunnchao/new-api/releases/tag/v1.1.239（发布于 `2027-01-02T14:09:28Z`，全部 8 个附件均已上传）：
+      - `new-api-v1.1.239`（`156119202` bytes，`sha256:b364a8eada4c5c251e94443b43d14ddfedd89ec2d9e94e4c9428c1dd9aa7dc66`）
+      - `new-api-arm64-v1.1.239`（`150405385` bytes，`sha256:4d529f0fb3ec200c023cf062b5551e828eb595ff1e6a314e27e83c058a5eecdb`）
+      - `new-api-macos-v1.1.239`（`186105922` bytes，`sha256:8fa79cb4c4f265df44f99476c502e4834e5ae2e2726af489ba5bbcffc4b69c01`）
+      - `new-api-v1.1.239.exe`（`158154752` bytes，`sha256:70e4252f7cdef5896541dc953d7c47da47c779c6a750e9550beed302ed8f792d`）
+      - `checksums-linux.txt`（`172` bytes，`sha256:d777e285c79cc0e48f7bd06a0835565c35ba427701431ac5cc7bc4b84d2110ea`）
+      - `checksums-macos.txt`（`89` bytes，`sha256:cb2bbc2e329d81feb0aa3e66ff50b9180b985b2b3646866e5ba97216eb26cabf`）
+      - `checksums-windows.txt`（`87` bytes，`sha256:6e8863c9808998615c11b1a0b906336ca12973934016fa14954410d42d277da9`）
+      - `THIRD-PARTY-LICENSES.md`（`53840` bytes，`sha256:1ae615716438d89fd69e57e8cb54d20e7d0a00e2372e8a6a1f538359aadea548`）
