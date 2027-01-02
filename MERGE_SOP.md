@@ -1656,4 +1656,27 @@
   - `go test . -count=1`：通过（`0.839s`）。
   - 关键定向用例（均 `PASS`）：`TestSettleUserSubscriptionDelta`、`TestSubscriptionRefundWhileOverdrawn`、`TestBillingSessionSubscriptionSettleOverrunSwitchesPlanAndRejects`、`TestSubscriptionOverrunRejectedDuringRealtimeButChargedAtSettlement`、`TestRecalculateTaskQuota_SubscriptionOverrunChargesFullDelta`、`TestBillingSessionRequestSubscriptionSettlesTokenOnly`、`TestFixedPriceBillingDatabaseMatrix/sqlite`（含 `settlement` 与 `concurrent_subscription_settlement`）。
 - **数据库联调说明（未完成真机 MySQL / PostgreSQL 实测）**：本次变更无 schema / 迁移 / 原生 SQL 修改（继续复用 `lockForUpdate(tx)` 与 GORM `First` / `Save`），SQLite `3.50.4` 下全量 `model` 与 `service` 测试通过；因本机 OrbStack 数据盘 `/Volumes/T7 Mac/工作/docker` 当前未挂载，且无本地 `mysqld` / `postgres` 可执行文件，`TestFixedPriceBillingDatabaseMatrix/mysql` 与 `postgres` 子测试已跳过，未能执行真实 MySQL / PostgreSQL 并发联调，故不声明已完成真机三库验证。
-- 前端与 i18n：本次上游与合并均未涉及 `web/` 文件，未重复运行 `bun run i18n:sync`、`vitest` 或 `bun run build`（后续 tag 触发的 Docker / Release 工作流将完整构建前端）。
+- 前端与 i18n：本次上游与合并均未涉及 `web/` 文件，未重复运行 `bun run i18n:sync`、`vitest` 或 `bun run build`（后续 tag 触发的 Docker / Release 工作流已完整构建前端）。
+
+#### 发布与工作流
+
+- 版本：`v1.1.237`（在合并记录提交 `a421fd45f` 之后通过 `chore(release): bump version to v1.1.237` 更新 `VERSION` 并保留末尾换行）
+- 标签：`v1.1.237`（轻量 tag，打在版本提交 `e3ea2d39d81f620028b95737e9ea117a4a86a4a0` 上）
+- 推送：`main_sunnchao` 分支与 `v1.1.237` tag（`e3ea2d39d`）推送至 `origin`
+- 工作流监测（tag 触发；`Build Electron App` 已随 `#8916` 下线，未触发）：
+  - `Publish Docker image (Multi Registries, native amd64+arm64)` — run `53288941622`（https://github.com/sunnchao/new-api/actions/runs/53288941622）：整体 `success`（`11:09:16Z -> 11:15:04Z`，总耗时 `5m48s`；`Build & push (amd64) [native]` job `165028714947` `4m57s`、`Build & push (arm64) [native]` job `165028715262` `5m23s`、`Create multi-arch manifests (Docker Hub)` job `165030559123` `0m17s` 均一次性成功）。
+    - 独立核验 `ghcr.io/sunnchao/new-api` 与 `docker.io/sunchaowang/new-api` 的 `:v1.1.237` 与 `:latest`，4 个引用均一致：
+      - OCI Index digest：`sha256:804527266c5259e1c57ab3b4bbfe66b4c392113af4523f0e7044c126465146c9`
+      - `linux/amd64` manifest digest：`sha256:db5a1f14d6e914a860e06d926709eba56fcdfbaaae7335af5acb4536989c375d`
+      - `linux/arm64` manifest digest：`sha256:88c51cbb9b33764f6c89fb84a89e8c7073fce733c29e103cc1f5b9a90a9a36ff`
+      - 两个仓库双架构标签均为 `org.opencontainers.image.version=v1.1.237`、`org.opencontainers.image.revision=e3ea2d39d81f620028b95737e9ea117a4a86a4a0`。
+  - `Release (Linux, macOS, Windows)` — run `53288941621`（https://github.com/sunnchao/new-api/actions/runs/53288941621）：整体 `success`（`11:09:16Z -> 11:16:06Z`，总耗时 `6m50s`；`Linux Release` job `165028715236` `4m32s`（含 amd64 无 AVX 启动校验与 arm64）、`macOS Release` job `165028715214` `6m19s`、`Windows Release` job `165028714876` `6m46s` 均一次性成功）。
+    - Release 页面：https://github.com/sunnchao/new-api/releases/tag/v1.1.237（发布于 `2027-01-02T11:13:36Z`，全部 8 个附件均已上传）：
+      - `new-api-v1.1.237`（`156111010` bytes，`sha256:a41ef987a7aba418217ad11c3b43baf1d30bea09a2ce859ae8f67656c0afbcf8`）
+      - `new-api-arm64-v1.1.237`（`150405385` bytes，`sha256:86b00eb4441891536e06120a04099322ae5bd14b7d5a9f213e0639eecb1069f2`）
+      - `new-api-macos-v1.1.237`（`186105330` bytes，`sha256:3d6672e611691bb6085be6e38f5028480ec019a68576666459d2a4fae05f3c17`）
+      - `new-api-v1.1.237.exe`（`158146560` bytes，`sha256:020a25b49a40a6eadc5dedc538c673583e4aeb761ff9bea48b1f2fd7c15e8efc`）
+      - `checksums-linux.txt`（`172` bytes，`sha256:144f4c2da562b9e2b44ad8605f4306f38f49d42dfc51508c2619d6e53a6d67d4`）
+      - `checksums-macos.txt`（`89` bytes，`sha256:48e4fab1e921e731a060d100def2c46945bec044eebcdc072ee43e7e538da9d9`）
+      - `checksums-windows.txt`（`87` bytes，`sha256:98dfc0f0c821de3f500e93117bb0433f8b5f12b9200ccbc44ca4dd829c693276`）
+      - `THIRD-PARTY-LICENSES.md`（`53840` bytes，`sha256:1ae615716438d89fd69e57e8cb54d20e7d0a00e2372e8a6a1f538359aadea548`）
