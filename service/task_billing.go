@@ -48,6 +48,7 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo, task *model
 		}
 	}
 	other := TaskConsumptionOther(c, info, task)
+	appendBillingInfo(info, other)
 	model.RecordConsumeLog(c, info.UserId, model.RecordConsumeLogParams{
 		ChannelId: info.ChannelId,
 		ModelName: info.OriginModelName,
@@ -143,7 +144,7 @@ func taskSubscriptionBillingMode(task *model.Task) string {
 }
 
 // taskAdjustFunding 调整任务的资金来源（钱包或订阅），delta > 0 表示扣费，delta < 0 表示退还。
-func taskAdjustFunding(task *model.Task, delta int) error {
+func taskAdjustFunding(task *model.Task, delta int, other *model.LogOther) error {
 	if taskIsSubscription(task) {
 		if taskSubscriptionBillingMode(task) == model.SubscriptionBillingModeRequest {
 			if delta < 0 {
@@ -151,8 +152,13 @@ func taskAdjustFunding(task *model.Task, delta int) error {
 			}
 			return nil
 		}
-		_, err := model.SettleUserSubscriptionDelta(task.PrivateData.SubscriptionId, int64(delta))
-		return err
+		change, err := model.SettleSubscriptionQuota(task.PrivateData.SubscriptionId, int64(delta), nil)
+		if err != nil {
+			return err
+		}
+		// The submission log already accounts for the reservation.
+		appendSubscriptionCharge(other, task.PrivateData.SubscriptionId, 0, change)
+		return nil
 	}
 	if delta > 0 {
 		return model.DecreaseUserQuota(task.UserId, delta, false)
@@ -307,7 +313,8 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 	}
 
 	// 1. 退还资金来源（钱包或订阅）
-	if err := taskAdjustFunding(task, -quota); err != nil {
+	other := taskBillingOther(task)
+	if err := taskAdjustFunding(task, -quota, other); err != nil {
 		logger.LogWarn(ctx, common.LogText("failed to refund the funding source, task %s: %s", task.TaskID, err.Error()))
 		return false
 	}
@@ -320,7 +327,6 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 	model.UpdateChannelUsedQuota(task.ChannelId, -quota)
 
 	// 4. 记录日志
-	other := taskBillingOther(task)
 	other.SetPublic("task_id", task.TaskID)
 	other.SetPublic("reason", reason)
 	model.RecordTaskBillingLog(model.RecordTaskBillingLogParams{
@@ -369,7 +375,8 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	))
 
 	// 调整资金来源
-	if err := taskAdjustFunding(task, quotaDelta); err != nil {
+	other := taskBillingOther(task)
+	if err := taskAdjustFunding(task, quotaDelta, other); err != nil {
 		logger.LogError(ctx, common.LogText("failed to adjust funding for the difference, task %s: %s", task.TaskID, err.Error()))
 		return
 	}
@@ -395,7 +402,6 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 		logType = model.LogTypeRefund
 		logQuota = -quotaDelta
 	}
-	other := taskBillingOther(task)
 	other.SetPublic("task_id", task.TaskID)
 	other.SetPublic("pre_consumed_quota", preConsumedQuota)
 	other.SetPublic("actual_quota", actualQuota)

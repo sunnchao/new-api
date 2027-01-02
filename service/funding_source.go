@@ -81,12 +81,13 @@ type SubscriptionFunding struct {
 	BillingMode    string
 	subscriptionId int
 	preConsumed    int64
-	settledDelta   int64
+	settlement     model.SubscriptionQuotaChange
 	// 以下字段在 PreConsume 成功后填充，供 RelayInfo 同步使用
-	AmountTotal     int64
-	AmountUsedAfter int64
-	PlanId          int
-	PlanTitle       string
+	AmountTotal      int64
+	AmountUsedBefore int64
+	AmountUsedAfter  int64
+	PlanId           int
+	PlanTitle        string
 
 	// 订阅专属分组只能由明确列出该分组的订阅支付，"全部分组"的订阅不能代付
 	requireExplicitGroup bool
@@ -105,6 +106,7 @@ func (s *SubscriptionFunding) PreConsume(_ int) error {
 	s.preConsumed = res.PreConsumed
 	s.BillingMode = model.NormalizeSubscriptionBillingMode(res.BillingMode)
 	s.AmountTotal = res.AmountTotal
+	s.AmountUsedBefore = res.AmountUsedBefore
 	s.AmountUsedAfter = res.AmountUsedAfter
 	// 获取订阅计划信息
 	if planInfo, err := model.GetSubscriptionPlanInfoByUserSubscriptionId(res.UserSubscriptionId); err == nil && planInfo != nil {
@@ -116,18 +118,18 @@ func (s *SubscriptionFunding) PreConsume(_ int) error {
 
 func (s *SubscriptionFunding) Settle(delta int, token *model.SettlementToken) error {
 	if delta == 0 {
-		s.settledDelta = 0
+		s.settlement = model.SubscriptionQuotaChange{}
 		return nil
 	}
 	if s.BillingMode == model.SubscriptionBillingModeRequest {
-		s.settledDelta = 0
+		s.settlement = model.SubscriptionQuotaChange{}
 		return model.SettleTokenQuota(delta, token)
 	}
-	applied, err := model.SettleSubscriptionQuota(s.subscriptionId, int64(delta), token)
+	change, err := model.SettleSubscriptionQuota(s.subscriptionId, int64(delta), token)
 	if err != nil {
 		return err
 	}
-	s.settledDelta = applied
+	s.settlement = change
 	return nil
 }
 
