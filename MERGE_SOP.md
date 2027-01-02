@@ -1766,3 +1766,77 @@
     - `checksums-windows.txt`（`87` bytes，`sha256:5e8bfe81bc7b9728fa92987b92e9b79d4ede987d196841377f1cd1833553ba4e`）
     - `THIRD-PARTY-LICENSES.md`（`53840` bytes，`sha256:1ae615716438d89fd69e57e8cb54d20e7d0a00e2372e8a6a1f538359aadea548`）
     - `macOS Release` 首次（job `165049883181`，`12:12:54Z -> 12:27:55Z`）与 `gh run rerun 53295696076 -R sunnchao/new-api --failed` 重跑（job `165055517114`，`12:29:00Z -> 12:44:01Z`）均因 GitHub 托管 macOS arm64 runner 容量不足未分配到机器（`steps: 0`，满 `15m01s` 后 `cancelled`，报错 `The job was not acquired by Runner of type hosted even after multiple attempts`，附注 `Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.`），待容量恢复后可执行 `gh run rerun 53295696076 -R sunnchao/new-api --failed` 补齐 `new-api-macos-v1.1.238` 与 `checksums-macos.txt`。
+
+### 2027-01-02 — 合并 upstream/main 到 main_sunnchao（版本 v1.1.239）
+
+#### 基本轨迹
+
+- 合并提交：`f74cb613b`（`f74cb613b4a288edd6c22372d4eda55b0a026c94`） — `Merge upstream/main into main_sunnchao`
+- 合并前本地 HEAD / `origin/main_sunnchao`：`1b8f5e3ea`（`1b8f5e3ead003ca964555051994ce21da2f6760f`，`docs: record v1.1.238 workflow results in merge SOP`）
+- `origin/main`：保持 `d59561fd6`（`d59561fd6c62ca09f014fd2ac44639be5fe28762`）不变（按 SOP 与协调者确认，仅同步 `main_sunnchao`）
+- 上游 HEAD：`1b2c423fd`（`1b2c423fde6b0a2b16fb970fe6aa9460b01e1e03`，`fix(tokens): reject blank names and show IDs for unnamed tokens (#8958)`）
+- merge-base：`5f95de0b1`（`5f95de0b1c63403f90cfbd269de2496cb103e1b0`）
+- 上一次上游同步：`f2254af0f`（将 `5f95de0b1` 合入本地 `59515ccbe`）
+- 合并前本地独有提交（自上次上游同步以来，first-parent）：
+  - `eb3292e86` `docs: record v1.1.238 upstream merge in merge SOP`
+  - `71e733ca8` `chore(release): bump version to v1.1.238`
+  - `1b8f5e3ea` `docs: record v1.1.238 workflow results in merge SOP`
+- 上游新增提交：2 个（较巡检初检 `088f6c084` 外新增 `#8958`），涉及 47 个文件，`+870 / -260`
+- 合并提交相对本地第一父提交：47 个文件，`+869 / -260`
+- 上游最新 Tag / Release：仍为 `v1.0.0`（无新 Tag / Release）
+
+#### 上游提交清单（`5f95de0b1..1b2c423fd`）
+
+- `088f6c084` fix(billing): avoid charging cached image input twice (#8956)
+- `1b2c423fd` fix(tokens): reject blank names and show IDs for unnamed tokens (#8958)
+
+#### 冲突文件与解决方案
+
+| 文件 | 解决方案 |
+| --- | --- |
+| `web/src/features/usage-logs/components/common-log-mobile-card.tsx` | 仅 `@/lib/format` 与 `@/lib/utils` 导入块冲突：同时保留上游新增 `hasTokenName` 与本地 `cn`；其余改动（`tokenName = logTokenName(log, t)`、`wrapLabel`、以及本地 `client`、`request_ip`、`balanceMigration`、`getDisplayLogQuota`、`cacheHitRate`）完整共存。 |
+
+- 其余 21 个本地与上游重叠文件（`controller/token.go`、`controller/token_test.go`、`model/usedata_flow_test.go`、`pkg/billingexpr/expr.md`、`service/tiered_settle.go`、`service/tiered_settle_test.go`、`web/src/features/keys/components/{api-keys-columns,api-keys-mutate-drawer}.tsx`、`web/src/features/keys/lib/api-key-form.ts`、`web/src/features/usage-logs/components/__tests__/{detail-preview,mobile-card}.test.tsx`、`web/src/features/usage-logs/components/columns/common-logs-columns.tsx`、`web/src/features/usage-logs/components/dialogs/details-dialog.tsx`、`web/src/features/usage-logs/lib/format.ts` 及全部 7 个 `web/src/i18n/locales/*.json`）均自动合并通过，无语义冲突。
+
+#### 合并复核说明
+
+- 已按强制门禁通读 `.agents/rules/billing.md`、`pkg/billingexpr/expr.md`、`web/AGENTS.md` 与 `.agents/skills/i18n-translate/SKILL.md`；本次合并无 `pluginkit/`、`tokenkit/`、GORM schema 或数据库迁移变更。
+- **行为变化与语义核查**：
+  - `#8956`（计费防重复计费与 Gemini/OpenAI 图片缓存明细透传）：
+    - `service/text_quota.go` 新增 `imageCacheOverlap(usage)`，校验 `cached`、`images` 非负且不超过 `PromptTokens`，无有效拆分时仅扣减总量必然重叠的下界 `max(0, images-(PromptTokens-cached))`，有效拆分时按 `CachedTokensDetails.ImageTokens` 扣减（同时校验 `TextTokens`/`AudioTokens` 剩余边界）；倍率计费（非 Claude 语义且非 `legacyClaudeDerived`）仅将扣除重叠后的非缓存图片计入 `dImageTokens`，保留 `summary.ImageTokens` 原始值。
+    - `service/tiered_settle.go` 在 `!isClaudeUsageSemantic && (separateImageAndCache || usedVars["img_cr"])` 时复用 `imageCacheOverlap`：引用 `img_cr` 且拆分有效时单独拆分 `imgCR` 并同时扣减 `cr` 与 `img`；否则同时引用 `img` 与 `cr` 时仅从 `img` 扣除 `overlap`（缓存图片留在 `cr` 计费，避免重复计费）；无 `cr` 价格的表达式仍按全部图片输入计费；无效明细继续记 `SysError`。
+    - `relaykit/dto/` 与 `relaykit/relayconvert/` 统一 `GeminiUsageMetadata.InputTokenDetails` / `SetPromptUsage` 及克隆/判定逻辑，在 Gemini 与 OpenAI 双向响应及流式转换中保留图片计数与缓存模态明细（`CacheTokensDetails`），并同步更新 `pkg/billingexpr/expr.md` 与相关单测。
+  - `#8958`（令牌空白名拦截与未命名令牌 ID 展示）：
+    - `controller/token.go` 新增 `tokenNameContent` 正则（`[^\p{Z}\p{Cc}\p{Cf}]`）与 `validateTokenName`，在 `AddToken` 与非 `statusOnly` 的 `UpdateToken` 拒绝空/仅分隔符/控制符/格式符名称（保留正常名称中的 emoji 连接符与本地 `MjModel`/`BackupGroup`/`ResetTokenKey` 逻辑）。
+    - `model/usedata_flow.go` 将 `FlowQuotaData.TokenName` 改为 `*string`（`gorm:"-"`，无 SQL/schema 变更），已删除令牌省略 JSON `token_name` 字段，现存空名令牌保留 `""` 以便前端区分“已删除”与“未命名”。
+    - 前端在 `web/src/lib/format.ts` 新增 `hasTokenName` / `formatTokenName`，在 `StatusBadge` 新增 `wrapLabel`，更新密钥管理、用量日志（桌面表格、移动端卡片、详情弹窗、`useLogSensitiveVisible` 隐私遮罩及 `copyText`）与看板流向图筛选（敏感模式隐藏敏感筛选标签与失效令牌 ID，保留公开模型名）；7 个语言文件新增 `Token name cannot be empty` 与 `Unnamed token #{{id}}`。
+- **自有定制保留核查**：
+  - `model/topup.go` 6 处 `GrantTopupCampaignBonus` 钩子完整保留（第 `313`、`378`、`611`、`680`、`737`、`796` 行）。
+  - `target_tier_index` 与手动调档审计兼容逻辑完整保留（`controller/topup_campaign_admin_test.go`、`web/src/features/usage-logs/`）。
+  - `CompleteSubscriptionOrder` 全部活跃调用方第 5 参数 `c.ClientIP()` / `callerIp` 完整保留（`controller/subscription_payment_epay.go`、`controller/topup_creem.go`、`controller/topup_stripe.go`、`controller/topup_waffo_pancake.go`）。
+  - `RequestIp` 与 `client_name` 客户端名称列完整保留（`model/log.go`、`controller/log.go`、`web/src/features/usage-logs/`）。
+  - Chirou/Sub2API OAuth 与额度迁移（`SUB2API_SSO_ENABLED`、`SyncTopicSub2APIOAuth`、`ReloadSub2APIOAuthCache`）与推广导航（`PromotionNavContent`）完整保留。
+  - Electron 桌面端保持下线状态（`electron/` 与 `.github/workflows/electron-build.yml` 均无已跟踪文件）。
+- 全量变更清单可用 `git diff --name-status 1b8f5e3ea f74cb613b` 追溯。
+
+#### 验证结果
+
+- 格式、空白与冲突标记：`gofmt -l`（全部变更 `.go` 文件）、`git diff --cached --check` 与冲突标记检索均通过。
+- 独立子模块：`cd relaykit && GOWORK=off go build ./... && GOWORK=off go test ./... -count=1` 全部通过（含 `dto` `0.971s`、`match` `0.564s`、`relayconvert` `0.721s`、`gemini_chat` `0.673s`、`oai_chat` `0.599s`、`oai_responses` `0.589s`、`kitutil` `0.980s` 等全部有测试包）。
+- 根模块编译与测试（`go version go1.26.12 darwin/arm64`）：
+  - `go test ./... -run '^$' -count=1`：全部 Go 测试包编译通过。
+  - `go test ./service ./model -count=1`：全部通过（`service` `15.658s`、`model` `12.967s`）。
+  - `go test ./controller -skip 'TestRelayKeepAlive' -count=1`：通过（`64.907s`）。
+  - `go test . -count=1`：通过（`1.664s`）。
+  - `go build ./...`：通过（在前端生产构建完成后执行）。
+  - 既有基线：`go test -run 'TestRelayKeepAlive' -count=1 ./controller` 仍在 `controller/relay.go:131` -> `model.RecordErrorLog` -> `model.GetUserSetting` -> `model.getUserSettingCache`（`model/user_cache.go:210`）触发既有 nil-Redis panic（非本次合并引入）。
+- 数据库说明：`model/usedata_flow.go` 仅变更内存结构体/JSON 字段类型为 `*string`（`gorm:"-"`），无 schema/迁移/SQL 语句变更；本机无 `mysql`/`psql` 且 OrbStack Docker 守护进程未运行（`docker.sock` 不存在），未运行真实 MySQL / PostgreSQL 实例验证。
+- 前端与 i18n（Bun `1.4.3`）：
+  - 7 份 `web/src/i18n/locales/*.json` 均解析通过（各 `8147` 键，`missingCount: 0`、`extrasCount: 0`，新增 2 键在 7 语均已完整翻译且保留 `{{id}}`）；`bun run i18n:sync` 结果与基线一致（`untranslatedCount`: `ja: 5`、`ru: 7`、`zh: 3`，其余为 `0`），已还原 `_reports/*.untranslated.json` 并移除临时 `_sync-report.json`。
+  - 定向 Vitest：8/9 文件通过（90/90 已执行用例通过），含 `languages.test.ts`（3）、`token-name.test.ts`（3）、`usage-log-headers.test.ts`（7）、`flow-tooltip.test.ts`（4）、`node-filter.test.tsx`（2）、`mobile-card.test.tsx`、`detail-preview.test.tsx`（39）、`api-keys-mutate-drawer.test.tsx`（11）。
+  - 既有基线（本次合并未引入）：
+    - `api-key-listing.test.tsx` 因 `web/src/features/keys/components/api-keys-columns.tsx:43,48` 既有重复导入 `ApiKeyTimestampCell` 转换失败。
+    - `oxfmt --check`（23 文件）提示 `api-keys-columns.tsx` 与 `api-keys-mutate-drawer.tsx` 既有格式差异。
+    - `oxlint`（23 文件）报告 8 warnings、6 errors（`api-keys-columns.tsx:43` 重复导入、`api-key-listing.test.tsx:87`、`mobile-card.test.tsx:72`、`flow-charts.tsx:277` 既有 `useEffect`、`api-keys-mutate-drawer.tsx:314,555`），均非本次合并新增。
+    - `bun check -b` 共 101 errors / 40 files（受影响 4 文件均为既有基线：`api-keys-mutate-drawer.test.tsx:327` 缺 `backup_group`、`api-keys-columns.tsx`、`api-keys-mutate-drawer.tsx:118` `ReactNode`、`common-logs-columns.tsx` 未使用导入），无新增 TS 错误。
+  - 生产构建：`cd web && DISABLE_ESLINT_PLUGIN='true' bun run build` 通过（`5.29s`，总计 `69210.5 kB`，gzip `21534.2 kB`）。
