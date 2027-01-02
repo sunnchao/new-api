@@ -1680,3 +1680,68 @@
       - `checksums-macos.txt`（`89` bytes，`sha256:48e4fab1e921e731a060d100def2c46945bec044eebcdc072ee43e7e538da9d9`）
       - `checksums-windows.txt`（`87` bytes，`sha256:98dfc0f0c821de3f500e93117bb0433f8b5f12b9200ccbc44ca4dd829c693276`）
       - `THIRD-PARTY-LICENSES.md`（`53840` bytes，`sha256:1ae615716438d89fd69e57e8cb54d20e7d0a00e2372e8a6a1f538359aadea548`）
+
+### 2027-01-02 — 合并 upstream/main 到 main_sunnchao（版本 v1.1.238）
+
+#### 基本轨迹
+
+- 合并提交：`f2254af0f`（`f2254af0f136449c881cd205475e9a66f07e63d1`） — `Merge upstream/main into main_sunnchao`
+- 合并前本地 HEAD / `origin/main_sunnchao`：`59515ccbe`（`59515ccbe20c40d2ed0a24c19cb68b2b4bbe2b0e`，`docs: record v1.1.237 workflow results in merge SOP`）
+- 上游 HEAD：`5f95de0b1`（`5f95de0b1c63403f90cfbd269de2496cb103e1b0`，`fix(relay): isolate channel retries and stop writing to partial speech responses (#8942)`）
+- merge-base：`37108f3bf`（`37108f3bf7d87d974bae379dd9d5acb5b0038022`）
+- 上一次上游同步：`8873bc0cd`（将 `37108f3bf` 合入本地 `ad784ec00`）
+- 合并前本地独有提交（自上次上游同步以来，first-parent）：
+  - `a421fd45f` `docs: record v1.1.237 upstream merge in merge SOP`
+  - `e3ea2d39d` `chore(release): bump version to v1.1.237`
+  - `59515ccbe` `docs: record v1.1.237 workflow results in merge SOP`
+- 上游新增提交：3 个，涉及 11 个文件，`+430 / -47`
+- 合并提交相对本地第一父提交：11 个文件，`+430 / -47`
+- 上游最新 Tag / Release：仍为 `v1.0.0`（无新 Tag / Release）
+
+#### 上游提交清单（`37108f3bf..5f95de0b1`）
+
+- `a542445ee` fix(zhipu_4v): forward supported response formats (#8927)
+- `3a452a5c1` fix(task): refund pending tasks when their channel was deleted (#8944)
+- `5f95de0b1` fix(relay): isolate channel retries and stop writing to partial speech responses (#8942)
+
+#### 冲突文件与解决方案
+
+- 本次合并无内容冲突（0 个冲突文件）。
+- 全部 3 个重叠文件均自动合并通过，逐一复核确认本地定制与上游修复语义兼容并完整共存：
+  - `controller/relay.go`：保留本地 `model.RecordErrorLog`（含 `user_agent`）、`TokenBackupGroup`、`HandleGroupRatio` 与 `TaskBillingContext.SubscriptionBillingMode`；合入语音流已输出部分音频后的早退保护（`relayInfo != nil && relayInfo.RelayMode == relayconstant.RelayModeAudioSpeech && c.Writer.Written()`，置于 `Content-Type` 覆盖与 `RecordErrorLog` 之前，与既有 SSE 错误早退分支一致，避免向音频流追加 JSON 错误，同时 `logger.LogError` 与 `perfmetrics.RecordRelayResult` 仍记录失败）、每次渠道重试重置 `relayInfo.IsStream`、`relayInfo.RequestURLPath` 与请求头 `Content-Type`，并移除 `executeTaskSubmissionWith` 中已移至 `InitChannelMeta` 的 `RuntimeHeadersOverride` / `UseRuntimeHeadersOverride` 手动清零。
+  - `middleware/distributor.go`：保留本地 `service.CaptureUsageLogClient(c)`（`client_name` 采集）、订阅专属分组解锁校验（`service.IsGroupUnlockedBySubscription`）与 `TokenBackupGroup`；合入 `SetupContextForSelectedChannel` 每次选渠清空 `common.UpstreamRequestIdKey` 并无条件覆写 `constant.ContextKeyChannelOrganization`（防止跨渠道重试串用上一渠道请求 ID 或组织头）。
+  - `relay/common/relay_info.go`：保留本地 `SubscriptionBillingMode`；合入 `InitChannelMeta` 重置 `RuntimeHeadersOverride`、`UseRuntimeHeadersOverride` 与 `ParamOverrideAudit`。
+
+#### 合并复核说明
+
+- 已按强制门禁通读 `.agents/rules/billing.md`；本次合并无 `relaykit/`、`tokenkit/`、`pluginkit/`、`web/`、`model/`、GORM schema 或数据库迁移变更，仅改动 Go 代码（11 个文件）。
+- **行为变化与语义核查**：
+  - `#8927`（`relay/channel/zhipu_4v/relay-zhipu_v4.go`）：流式与非流式对话均仅透传 `response_format.type` 为 `"text"` 或 `"json_object"` 的字段，忽略 `nil`、空值与 `"json_schema"` 等不支持格式。
+  - `#8944`（`service/task_polling.go`）：渠道缓存未命中时通过 `model.GetChannelById(channelId, false)` 二次确认，仅在 `errors.Is(err, gorm.ErrRecordNotFound)` 时调用 `failTasksFromPoll(ctx, nil, tasks, ...)`，数据库临时错误或缓存滞后则保留任务等待下轮轮询；仅由 `UpdateWithStatus` CAS 赢家调用 `finalizeTerminalTask(ctx, nil, task, ...)` 经 `RefundTaskQuota` -> `taskAdjustFunding` 退款（同时兼容本地钱包、按次订阅与配额超支订阅路径）；轮询映射改用本地任务主键 `strconv.FormatInt(task.ID, 10)` 作为键，避免跨渠道共享上游任务 ID 时相互覆盖。
+  - `#8942`（`controller/relay.go`、`middleware/distributor.go`、`relay/channel/volcengine/tts.go`、`relay/common/relay_info.go`）：渠道重试隔离并重置 `IsStream`、`RequestURLPath`、`Content-Type`、`UpstreamRequestIdKey`、`ContextKeyChannelOrganization`、`RuntimeHeadersOverride`、`UseRuntimeHeadersOverride` 与 `ParamOverrideAudit`；Volcengine WebSocket TTS 在已写入部分音频后失败时追加 `types.ErrOptionWithSkipRetry()` 禁止故障转移，首段音频前仍允许重试，且 `controller/relay.go` 对已写入的 `RelayModeAudioSpeech` 失败直接返回（不覆盖 `Content-Type`、不追加 JSON 错误，也不再走该 `defer` 尾部的 `RecordErrorLog`）。
+- **自有定制保留核查**：
+  - `model/topup.go` 6 处 `GrantTopupCampaignBonus` 钩子完整保留（第 `313`、`378`、`611`、`680`、`737`、`796` 行）。
+  - `target_tier_index` 与手动调档审计兼容逻辑完整保留（`controller/topup_campaign.go`、`model/audit_other.go`、`web/src/features/usage-logs/`）。
+  - `CompleteSubscriptionOrder` 全部活跃调用方第 5 参数 `c.ClientIP()` / `callerIp` 完整保留（`controller/subscription_payment_epay.go`、`controller/topup_creem.go`、`controller/topup_stripe.go`、`controller/topup_waffo_pancake.go`）。
+  - `RequestIp` 与 `client_name` 客户端名称列完整保留（`model/log.go`、`service/log_client.go`、`controller/log.go`、`web/src/features/usage-logs/`）。
+  - Chirou/Sub2API OAuth 与额度迁移（`SUB2API_SSO_ENABLED`、`SyncTopicSub2APIOAuth`、`ReloadSub2APIOAuthCache`）与推广导航（`PromotionNavContent`）完整保留。
+  - Electron 桌面端保持下线状态（`electron/` 与 `.github/workflows/electron-build.yml` 均无已跟踪文件，安装向导桌面桥接未重新引入）。
+- 全量变更清单可用 `git diff --name-status 59515ccbe f2254af0f` 追溯。
+
+#### 验证结果
+
+- 格式、空白与冲突标记：`gofmt -l`（全部 11 个变更 `.go` 文件）、`git diff --cached --check` 与冲突标记检索均通过。
+- Go 编译与定向测试（`go version go1.26.12 darwin/arm64`，因磁盘剩余空间紧张使用 `-p 1` 串行执行）：
+  - `go build ./...`：`PASS`（全部包编译通过）。
+  - `go test -p 1 -count=1 ./relay/channel/zhipu_4v`：`PASS`（`1.283s`）。
+  - `go test -p 1 -count=1 ./relay/common`：`PASS`（`0.764s`）。
+  - `go test -p 1 -count=1 ./middleware`：`PASS`（`2.341s`）。
+  - `go test -p 1 -count=1 ./service`：`PASS`（`15.683s`）。
+  - `go test -p 1 -count=1 ./router`：`PASS`（`10.266s`，含 `TestRetryOnAnotherChannelStartsFromTheClientRequest`、`TestSpeechDisconnectRetriesOnlyBeforeAudio`）。
+  - `go test -p 1 -count=1 -skip 'TestRelayKeepAlive' ./controller`：`PASS`（`57.868s`）。
+  - `go test -p 1 -count=1 .`：`PASS`（`1.324s`）。
+  - 新增定向回归用例复跑（`TestRequestOpenAI2Zhipu`、`TestSetupContextForSelectedChannelReplacesOrganizationOnRetry`、`TestInitChannelMetaResetsPerAttemptStreamStateAndPreservesRequestState`、`TestPollingTasksWithoutChannel`、`TestPollingSameUpstreamIDOnDifferentChannels`）：全部 `PASS`（`0.746s`、`1.081s`、`0.383s`、`0.806s`）。
+  - 既有基线：`go test -p 1 -count=1 -run 'TestRelayKeepAlive' ./controller` 仍在 `controller/relay.go:131` -> `model.RecordErrorLog` -> `common.RedisHGetObj`（`common/redis.go:167`）触发既有 nil-Redis panic（非本次合并引入）。
+- **本机磁盘限制说明**：`go test ./... -run '^$' -count=1` 并发链接全部测试包时，`/System/Volumes/Data`（仅剩 `1.2Gi` 可用，`~/Library/Caches/go-build` 占用 `82G`）触发 `No space left on device`；改为逐包串行预编译检查时前 50 个额外包均通过，于 `relay/channel/sub2api` 链接阶段再次受剩余空间（`384Mi`）限制中止。本次全部变更包编译与单测以及根模块 `go build ./...` 均已通过，全量冷构建另由后续 Docker / Release 工作流在干净 runner 上验证。
+- **数据库联调说明**：本次变更无 schema / 迁移 / 原生 SQL 修改；本机无 `mysqld` / `postgres` / `mysql` / `psql`，`/Volumes/T7 Mac/工作/docker` 未挂载且 OrbStack 未运行，未执行真实 MySQL / PostgreSQL 联调（SQLite 测试库下 `service`、`controller`、`router` 单测均通过）。
+- `relaykit/`、`tokenkit/`、`pluginkit/` 与 `web/` 本次无变更，未重复运行子模块或前端校验。
